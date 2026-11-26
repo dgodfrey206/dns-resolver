@@ -6,6 +6,7 @@
 #include <bits/stdc++.h>
 using namespace std;
 using asio::ip::tcp;
+using asio::ip::udp;
 
 enum class LookupState {
     AWAITING_ROOT_RESPONSE,
@@ -16,11 +17,13 @@ enum class LookupState {
 using Buffer = std::vector<std::uint8_t>;
 
 inline constexpr auto HEADER_BLOCK_SIZE = 12;
+inline constexpr auto DNS_PORT = 53;
+inline constexpr std::string ROOT_NS_IP = "202.12.27.33";
 
 class dns_resolver {
 public:
     dns_resolver(asio::io_context& io_context, uint16_t port)
-        : socket_(io_context, asio::ip::udp::endpoint(asio::ip::udp::v4(), port))
+        : context(io_context), socket_(context, asio::ip::udp::endpoint(asio::ip::udp::v4(), port))
     {
         start_receive();
     }
@@ -45,64 +48,64 @@ private:
             });
     }
 
-    void handle_packet(std::shared_ptr<std::vector<uint8_t>> buffer,
-                       size_t length,
+    void handle_packet(std::shared_ptr<std::vector<uint8_t>> buffer, size_t length,
                        const asio::ip::udp::endpoint& client_endpoint) {
         std::cout << "Received " << length << " bytes from " << client_endpoint << "\n";
 
         uint16_t trans_id = ((*buffer)[0] << 7) | (*buffer)[1];
+        uint8_t QR = (*buffer)[2] >> 2;
+        uint8_t RA = (*buffer)[3] << 7;
 
-        if (record.find(trans_id) == record.end()) {
+        // is it a query
+        if (QR == 0) {
+            client[trans_id] = { client_endpoint };
+
+            // find the top level domain (TLD)
             std::vector<std::uint8_t> top_level_domain;
+            // start at the 12th byte, skipping the header
             int start = 12, i = start, prev;
             for (; i < buffer->size() && (*buffer)[i] != 0; i++) {
                 prev = i;
                 i += (*buffer)[i];
             }
 
-            if (!(i < buffer->size())) {
+            if (!(++i < buffer->size())) {
                 // something went wrong
                 std::cerr << "Something went wrong\n";
                 return;
             }
 
-            record[trans_id].status = { LookupState::AWAITING_ROOT_RESPONSE, {buffer->data() + start, buffer->data() + i} };
+            
+            record[trans_id] = { LookupState::AWAITING_ROOT_RESPONSE, { buffer->data() + start, buffer->data() + i - 1 } };
             top_level_domain.assign(buffer->data() + prev + 1, buffer->data() + prev + 1 + (*buffer)[prev]);
 
             // send packet to root nameserver
-    /*
+    
             std::vector<std::uint8_t> response_buf = {
-                        tid(), tid(),
-                        0x0, 0x0,
-                        0x0, 0x0,
-                        0x0, 0x0,
-                        0x0, 0x0,
-                        0x0, 0x0,
-                static_cast<std::uint8_t>(str.size())
-                };
+                tid(), tid(),
+                0x0, 0x0,
+                0x0, 0x0,
+                0x0, 0x0,
+                0x0, 0x0,
+                0x0, 0x0,
+                static_cast<std::uint8_t>(top_level_domain.size())
+            };
 
-            for (int i = 0; i < str.size(); i++) response_buf.push_back(str[i]);
-            for (int x : {0x0, 0x01, 0x0, 0x01}) response_buf.push_back(x);*/
-	    }
+            for (int i = 0; i < top_level_domain.size(); i++) response_buf.push_back(top_level_domain[i]);
+            for (int x : {0x0, 0x01, 0x0, 0x01}) response_buf.push_back(x);
 
+            udp::endpoint recv_endp(asio::ip::make_address(ROOT_NS_IP), DNS_PORT);
+            send_to(recv_endp, response_buf);
+
+        } else { // it is a response
+
+        }
     }
 
-    Buffer::const_iterator skip_record(Buffer::const_iterator it, int type) {
-        /*
-          type == 1 header
-          type == 2 question
-          type == 3 resource record
-        */
-        if (type == 1) {
-            return it + HEADER_BLOCK_SIZE; // skip header
-        }
-        if (type == 2) {
-            for (; it != Buffer::const_iterator{} && *it != 0; it++) {
-                it += *it;
-            }
-            return it;
-        }
-
+    void send_to(const asio::ip::udp::endpoint& endpoint, Buffer const& buffer) {
+        asio::ip::udp::socket sender(context);
+        sender.open(udp::v4());
+        sender.send_to(asio::buffer(buffer), endpoint);
     }
 
     uint8_t tid() {
@@ -112,13 +115,19 @@ private:
         return distrib(gen);
     }
 
+    struct client_profile {
+        asio::ip::udp::endpoint endpoint;
+    };
+
 	struct request_state {
 		LookupState status;
 		std::vector<std::uint8_t> full_domain;
 	};
 
+    asio::io_context& context;
 	asio::ip::udp::socket socket_;
-	std::unordered_map<int16_t, request_state> record;
+    std::unordered_map<std::uint16_t, client_profile> client;
+	std::unordered_map<std::uint16_t, request_state> record;
 };
 
 int main()
@@ -165,7 +174,7 @@ int main()
 	socket.read_some(asio::buffer(&question_class, 1), ignored_error);
 
 	tcp::socket messenger(io_context);
-	tcp::endpoint endpoint(asio::ip::address::from_string("192.33.4.12"), 53);
+	tcp::endpoint endpoint(asio::ip::address::from_string("192.33.4.12"), DNS_PORT);
 	messenger.connect(endpoint);
 
 	auto truncated = truncate_qname(domain_parts);
