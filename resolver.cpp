@@ -52,12 +52,18 @@ private:
                        const asio::ip::udp::endpoint& client_endpoint) {
         std::cout << "Received " << length << " bytes from " << client_endpoint << "\n";
 
-        uint16_t trans_id = ((*buffer)[0] << 7) | (*buffer)[1];
-        uint8_t QR = (*buffer)[2] >> 2;
-        uint8_t RA = (*buffer)[3] << 7;
+        uint16_t trans_id = ((*buffer)[0] << 7) | (*buffer)[1]; // the first and second byte make up the trans id
+        uint8_t QR =     (*buffer)[2] >> 7; // the flags start on the 3rd byte
+        uint8_t OPCODE = (*buffer)[2] >> 3;
+        uint8_t RD =     (*buffer)[2] & 1;
+        uint8_t RA =     (*buffer)[3] >> 7;
 
         // is it a query
         if (QR == 0) {
+            if (QD == 1) {
+                // fetch from cache, don't send to root server
+                // but we can't right now, so just continue
+            }
             client[trans_id] = { client_endpoint };
 
             // find the top level domain (TLD)
