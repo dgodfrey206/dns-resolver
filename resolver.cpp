@@ -8,6 +8,80 @@ using namespace std;
 using asio::ip::tcp;
 using asio::ip::udp;
 
+/*
+
+Packet Structure
+
++---------------------+
+|       Header        |
++---------------------+
+|       Question      |
++---------------------+
+|       Answer        |
++---------------------+
+|       Authority     |
++---------------------+
+|       Additional    |
++---------------------+
+
+Header
+
+                                1  1  1  1  1  1
+  0  1  2  3  4  5  6  7  8  9  0  1  2  3  4  5
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                       ID                      | 2 bytes
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|QR|   Opcode |AA|TC|RD|RA| Z | RCODE           | 2 bytes
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                   QDCOUNT                     | 2 bytes
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                   ANCOUNT                     | 2 bytes
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                   NSCOUNT                     | 2 bytes
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                   ARCOUNT                     | 2 bytes
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+
+Question Format
+                                1  1  1  1  1  1
+  0  1  2  3  4  5  6  7  8  9  0  1  2  3  4  5
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                                               |
+/                   QNAME                       /
+/                                               /
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                   QTYPE                       |
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                   QCLASS                      |
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+
+Answer/Authority/Additional Format
+
+                              1  1  1  1  1  1
+0  1  2  3  4  5  6  7  8  9  0  1  2  3  4  5
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                                               |
+/                                               /
+/                    NAME                       /
+|                                               |
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                    TYPE                       |
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                    CLASS                      |
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                     TTL                       |
+|                                               |
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+|                   RDLENGTH                    |
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--|
+/                    RDATA                      /
+/                                               /
++--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+
+
+
+*/
+
 enum class LookupState {
     AWAITING_ROOT_RESPONSE,
     AWAITING_TLD_RESPONSE,
@@ -52,60 +126,89 @@ private:
                        const asio::ip::udp::endpoint& client_endpoint) {
         std::cout << "Received " << length << " bytes from " << client_endpoint << "\n";
 
-        uint16_t trans_id = ((*buffer)[0] << 7) | (*buffer)[1]; // the first and second byte make up the trans id
+        auto& buf = buffer;
+        auto consume = [&](int bytes) {
+            uint8_t res = buf[cur];
+            cur += bytes;
+            return res;
+        };
+
+        uint16_t id = (static_cast<uint16_t>(buf[0]) << 8) | buf[1]; // the first and second byte make up the trans id
         uint8_t QR =     (*buffer)[2] >> 7; // the flags start on the 3rd byte
-        uint8_t OPCODE = (*buffer)[2] >> 3;
+        uint8_t AA =     ((*buffer)[2] >> 2) & 1; // authoritative answer
+        uint8_t OPCODE = ((*buffer)[2] >> 3) & 1;
         uint8_t RD =     (*buffer)[2] & 1;
         uint8_t RA =     (*buffer)[3] >> 7;
 
-        // is it a query
+        uint8_t qdcount = consume(2);
+        uint8_t ancount = consume(2);
+        uint8_t nscount = consume(2);
+        uint8_t arcount = consume(2);
+
+        int cur = HEADER_BLOCK_SIZE;
+
+        Buffer qname_;
+        uint16_t qtype_, qclass_;
+        for (auto i = 0; i < qdcount; i++) {
+            cur = read_name(HEADER_BLOCK_SIZE, *buffer, qname_);
+            qtype_ = consume(2);
+            qclass_ = consume(2);
+        }
+
         if (QR == 0) {
+            client[id].endpoint = client_endpoint;
+            client[id].status = LookupState::AWAITING_ROOT_RESPONSE;
+
+            client[id].qname = qname_;
+            client[id].qtype = qtype_;
+            client[id].qclass = qclass_;
+
             if (QD == 1) {
                 // fetch from cache, don't send to root server
                 // but we can't right now, so just continue
             }
-            client[trans_id] = { client_endpoint };
 
-            // find the top level domain (TLD)
-            std::vector<std::uint8_t> top_level_domain;
-            // start at the 12th byte, skipping the header
-            int start = 12, i = start, prev;
-            for (; i < buffer->size() && (*buffer)[i] != 0; i++) {
-                prev = i;
-                i += (*buffer)[i];
-            }
-
-            if (!(++i < buffer->size())) {
-                // something went wrong
-                std::cerr << "Something went wrong\n";
-                return;
-            }
-
-            
-            record[trans_id] = { LookupState::AWAITING_ROOT_RESPONSE, { buffer->data() + start, buffer->data() + i - 1 } };
-            top_level_domain.assign(buffer->data() + prev + 1, buffer->data() + prev + 1 + (*buffer)[prev]);
-
-            // send packet to root nameserver
-    
-            std::vector<std::uint8_t> response_buf = {
+            Buffer response_buf = {
                 tid(), tid(),
                 0x0, 0x0,
                 0x0, 0x0,
                 0x0, 0x0,
                 0x0, 0x0,
                 0x0, 0x0,
-                static_cast<std::uint8_t>(top_level_domain.size())
             };
 
-            for (int i = 0; i < top_level_domain.size(); i++) response_buf.push_back(top_level_domain[i]);
+            for (int i = 0; i < qname_.size(); i++) response_buf.push_back(qname_[i]);
             for (int x : {0x0, 0x01, 0x0, 0x01}) response_buf.push_back(x);
 
             udp::endpoint recv_endp(asio::ip::make_address(ROOT_NS_IP), DNS_PORT);
             send_to(recv_endp, response_buf);
+        } else {
+            // if QTYPE, QCLASS, QTYPE do not match the client, abort
+            if (!std::equal(qname_.begin(), qname_.end(), client[id].qname.begin()) || qtype != client[id].qtype || qclass_ != client[id].qclass) {
+                std::cerr << "Cannot verify identity\n";
+                return;
+            }
 
-        } else { // it is a response
-
+            // look for the Additional section. That is where I.P. addresses are stored
+            // The additional section can have multiple records
+            // The Authority section has a domain name that corresponds to a record in Additional.
+            // Use RDATA from Authority and match it with NAME in Additional
         }
+    }
+
+    int read_name(int cur, Buffer const& buf, Buffer& name) {
+        int pos = cur;
+        name.clear();
+        while (buf[pos] != 0) {
+            if (buf[pos] & 0xc0 == 0xc0) {
+                pos = (static_cast<uint16_t>(buf[pos] & ~0xc0) << 8) | buf[pos + 1];
+            } else {
+                name.push_back(buf[pos]);
+                name.insert(qname.end(), buf.begin() + pos + 1, buf.begin() + pos + 1 + buf[pos]);
+                pos += buf[pos] + 1;
+            }
+        }
+        return pos + 1;
     }
 
     void send_to(const asio::ip::udp::endpoint& endpoint, Buffer const& buffer) {
@@ -121,19 +224,16 @@ private:
         return distrib(gen);
     }
 
-    struct client_profile {
+	struct profile {
         asio::ip::udp::endpoint endpoint;
-    };
-
-	struct request_state {
 		LookupState status;
-		std::vector<std::uint8_t> full_domain;
+        Buffer qname;
+        uint16_t qtype, qclass;
 	};
 
     asio::io_context& context;
 	asio::ip::udp::socket socket_;
-    std::unordered_map<std::uint16_t, client_profile> client;
-	std::unordered_map<std::uint16_t, request_state> record;
+    std::unordered_map<std::uint16_t, profile> client;
 };
 
 int main()
