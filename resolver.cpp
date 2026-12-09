@@ -82,11 +82,6 @@ Answer/Authority/Additional Format
 
 */
 
-enum class LookupState {
-    AWAITING_ROOT_RESPONSE,
-    AWAITING_TLD_RESPONSE,
-	AWAITING_AUTH_RESPONSE
-};
 
 using Buffer = std::vector<std::uint8_t>;
 
@@ -157,7 +152,6 @@ private:
 
         if (QR == 0) {
             client[id].endpoint = client_endpoint;
-            client[id].status = LookupState::AWAITING_ROOT_RESPONSE;
 
             client[id].qname = qname_;
             client[id].qtype = qtype_;
@@ -277,9 +271,10 @@ private:
                     response_buf.push_back(foundRecord.rdata[i]);
                 }
 
-                if (AA) 
+                if (AA) {
                     // send it to the client
                     send_to(client[id].endpoint, response_buf);
+                }
             }
         }
     }
@@ -315,7 +310,6 @@ private:
 
 	struct profile {
         asio::ip::udp::endpoint endpoint;
-		LookupState status;
         Buffer qname;
         uint16_t qtype, qclass;
 	};
