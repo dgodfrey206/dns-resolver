@@ -83,7 +83,14 @@ Answer/Authority/Additional Format
 */
 
 
-using Buffer = std::vector<std::uint8_t>;
+struct Buffer : std::vector<std::uint8_t> {
+    friend std::ostream& operator<<(std::ostream& os, Buffer const& buffer) {
+        for (auto const& x : buffer) {
+            os << x;
+        }
+        return os;
+    }
+};
 
 inline constexpr auto HEADER_BLOCK_SIZE = 12;
 inline constexpr auto DNS_PORT = 53;
@@ -105,6 +112,52 @@ struct Question {
         std::copy(q.qname.begin(), q.qname.end(), std::ostream_iterator<Buffer::value_type>{os});
         os << q.qtype << q.qclass;
         return os;
+    }
+};
+
+struct Resource_Record {
+    std::string name;
+    std::uint16_t type, class_;
+    int ttl;
+    std::uint16_t rdlength;
+    std::string rdata;
+};
+
+struct Parser {
+    static uint16_t consume_double_octet(std::span<uint8_t> buffer, int& cur) {
+        uint16_t res = static_cast<std::uint16_t>(buffer[cur]) << 8 | buffer[cur + 1];
+        cur += 2;
+        return res;
+    };
+
+    template<class T>
+    static int read_name(int cur, std::span<std::uint8_t> const& buf, T& name) {
+        int pos = cur;
+        while (buf[pos] != 0) {
+            if ((buf[pos] & 0xc0) == 0xc0) {
+                pos = (static_cast<uint16_t>(buf[pos] & ~0xc0) << 8) | buf[pos + 1];
+            } else {
+                name.push_back(buf[pos]);
+                name.insert(name.end(), buf.begin() + pos + 1, buf.begin() + pos + 1 + buf[pos]);
+                pos += buf[pos] + 1;
+            }
+        }
+        return pos + 1;
+    }
+
+    static Resource_Record make_resource_record(std::span<std::uint8_t> buffer, int& cur) {
+        Resource_Record res;
+        std::string name, rdata;
+        cur = read_name(cur, buffer, res.name);
+        res.type = consume_double_octet(buffer, cur);
+        res.class_ = consume_double_octet(buffer, cur);
+        res.ttl = consume_double_octet(buffer, cur);
+        res.ttl = (res.ttl << 16) | consume_double_octet(buffer, cur);
+        res.rdlength = consume_double_octet(buffer, cur);
+        for (int i = 0; i < res.rdlength; i++) {
+            res.rdata += buffer[cur++];
+        }
+        return res;
     }
 };
 
@@ -224,23 +277,24 @@ private:
             });
     }
 
-    void handle_packet(std::vector<std::uint8_t>& buffer, size_t length, const asio::ip::udp::endpoint& client_endpoint) {
+    void handle_packet(std::span<std::uint8_t> buffer, size_t length, const udp::endpoint& client_endpoint) {
         std::cout << "Received " << length << " bytes from " << client_endpoint << "\n";
 
-        uint16_t id = (static_cast<uint16_t>(buffer[0]) << 8) | buffer[1]; // the first and second byte make up the trans id
+        uint16_t id = htons( static_cast<uint16_t>(buffer[0]) << 8 | buffer[1] ); // the first and second byte make up the trans id
+        uint16_t flags = htons( static_cast<uint16_t>(buffer[2]) << 8 | buffer[3] );
+
+        /*
         uint8_t QR =     buffer[2] >> 7; // the flags start on the 3rd byte
         uint8_t AA =     (buffer[2] >> 2) & 1; // authoritative answer
         uint8_t OPCODE = (buffer[2] >> 3) & 1;
         uint8_t RD =     buffer[2] & 1;
-        uint8_t RA =     buffer[3] >> 7;
+        uint8_t RA =     buffer[3] >> 7;*/
         
         int cur = 4;
 
-        auto consume_double_octet = [&]() {
-            uint16_t res = static_cast<std::uint16_t>(buffer[cur]) << 8 | buffer[cur + 1];
-            cur += 2;
-            return res;
-        };
+        std::unique_ptr<socketstream> socketstr;
+
+        auto consume_double_octet = [&]() { return Parser::consume_double_octet(buffer, cur); };
 
         uint16_t qdcount = consume_double_octet();
         uint16_t ancount = consume_double_octet();
@@ -251,20 +305,17 @@ private:
         uint16_t qtype_, qclass_;
         for (auto i = 0; i < qdcount; i++) {
             qname_.clear();
-            cur = read_name(HEADER_BLOCK_SIZE, buffer, qname_);
+            cur = Parser::read_name(HEADER_BLOCK_SIZE, buffer, qname_);
             qtype_ = consume_double_octet();
             qclass_ = consume_double_octet();
         }
 
-        if (QR == 0) {
+        // QR
+        if (flags & 0x8000) {
             clients_.add_client(id, client_endpoint, Question{qname_, qtype_, qclass_});
-            /*client_stub[id].endpoint = client_endpoint;
 
-            client_stub[id].qname = qname_;
-            client_stub[id].qtype = qtype_;
-            client_stub[id].qclass = qclass_;*/
-
-            if (RD == 0) {
+            // RA
+            if (flags & 0x100) {
                 // fetch from cache, don't send to root server
                 // but we can't right now, so just continue
             }
@@ -272,20 +323,17 @@ private:
             std::uint16_t new_id = tid();
             clients_.link_new_id(id, new_id);
 
-            Buffer response_buf = {
-                static_cast<std::uint8_t>(new_id >> 8), static_cast<std::uint8_t>(new_id),
-                0x0, 0x0,
-                0x0, 0x0,
-                0x0, 0x0,
-                0x0, 0x0,
-                0x0, 0x0,
-            };
+            socketstr = std::make_unique<socketstream>(context, udp::endpoint(asio::ip::make_address(ROOT_NS_IP), DNS_PORT));
 
-            for (int i = 0; i < qname_.size(); i++) response_buf.push_back(qname_[i]);
-            for (int x : {0x0, 0x01, 0x0, 0x01}) response_buf.push_back(x);
-
-            udp::endpoint recv_endp(asio::ip::make_address(ROOT_NS_IP), DNS_PORT);
-            send_to(recv_endp, response_buf);
+            *socketstr << new_id
+                       << 0x0000
+                       << 0x0000
+                       << 0x0000
+                       << 0x0000
+                       << 0x0000
+                       << qname_
+                       << 0x0001
+                       << 0x0001;
         } else {
             // if QTYPE, QCLASS, QTYPE do not match the client, abort
             if ( !(clients_.get_profile(id).question_ == Question{qname_, qtype_, qclass_}) ) {
@@ -306,7 +354,8 @@ private:
             // The Authority section has a domain name that corresponds to a record in Additional.
             // Use RDATA from Authority and match it with NAME in Additional
 
-            if (AA == 1) {
+            // AA
+            if (flags & 0x400) {
                 // check Answer for the IP Address
                 return;
             }
@@ -314,40 +363,16 @@ private:
             bool found = false;
 
             for (int i = 0; i < nscount; i++) {
-                std::string name, rdata;
-                cur = read_name(cur, buffer, name);
-                uint16_t type = consume_double_octet();
-                uint16_t class_ = consume_double_octet();
-                uint16_t a = consume_double_octet();
-                uint16_t b = consume_double_octet();
-                uint16_t rdlength = consume_double_octet();
-                for (int i = 0; i < rdlength; i++) {
-                    rdata += buffer[cur++];
-                }
-                record_map[rdata] = resource_record{
-                    name,
-                    type,
-                    class_,
-                    static_cast<int>(a) << 8 | b,
-                    rdlength,
-                    rdata
-                };
+                auto r = Parser::make_resource_record(buffer, cur);
+                record_map[r.rdata] = r;
             }
-            resource_record foundRecord;
+            Resource_Record foundRecord;
             for (int i = 0; i < arcount; i++) {
-                std::string name, rdata;
-                cur = read_name(cur, buffer, name);
-                uint16_t type = consume_double_octet();
-                uint16_t a = consume_double_octet();
-                uint16_t b = consume_double_octet();
-                uint16_t rdlength = consume_double_octet();
-                for (int i = 0; i < rdlength; i++) {
-                    rdata += buffer[cur++];
-                }
+                auto temp = Parser::make_resource_record(buffer, cur);
 
-                if (record_map.find(name) != record_map.end()) {
+                if (record_map.find(temp.name) != record_map.end()) {
                     found = true;
-                    foundRecord = record_map[name];
+                    foundRecord = record_map[temp.name];
                     break;
                 }
             }
@@ -356,7 +381,8 @@ private:
                 std::uint16_t trans_id;
                 udp::endpoint endp;
 
-                if (AA) {
+                // AA
+                if (flags & 0x400) {
                     trans_id = clients_.get_root_id(id);
                     endp = clients_.get_profile(trans_id).endpoint_;
                 } else {
@@ -365,79 +391,27 @@ private:
                     endp = udp::endpoint(asio::ip::make_address(foundRecord.rdata), DNS_PORT);
                 }
 
-                socketstream socketstr{context, endp};
-
-                // header
-                socketstr << trans_id
-                          << 0x8180 // QR (1), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
-                          << 0x0001 // QDCOUNT
-                          << 0x0001 // ANSCOUNT
-                          << 0x0000 // NSCOUNT
-                          << 0x0000; // ARCOUNT
+                socketstr = std::make_unique<socketstream>(context, endp);
                 
-                /*Buffer response_buf = {
-                    trans_id >> 8, static_cast<std::uint8_t>(trans_id),
-                    0x81, 0x80, // QR (1), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
-                    0x00, 0x01, // QDCOUNT
-                    0x00, 0x01, // ANSCOUNT
-                    0x00, 0x00, // NSCOUNT
-                    0x00, 0x00, // ARCOUNT
-                };*/
-
                 auto client_profile = clients_.get_profile(id);
 
-                socketstr << client_profile.question_;
+                // header
+                *socketstr << trans_id
+                           << 0x8180 // QR (1), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
+                           << 0x0001 // QDCOUNT
+                           << 0x0001 // ANSCOUNT
+                           << 0x0000 // NSCOUNT
+                           << 0x0000; // ARCOUNT
 
-                /*for (int i = 0; i < client_profile.qname.size(); i++) {
-                    response_buf.push_back(cclient_profile.qname[i]);
-                }
-                response_buf.push_back(client_profile.qtype >> 8);
-                response_buf.push_back(static_cast<std::uint8_t>(client_profile.qtype));
-                response_buf.push_back(client_profile.qclass >> 8);
-                response_buf.push_back(static_cast<std::uint8_t>(client_profile.qclass));*/
-
-                socketstr << foundRecord.name
-                          << foundRecord.type
-                          << foundRecord.class_
-                          << foundRecord.ttl
-                          << foundRecord.rdlength
-                          << foundRecord.rdata;
-
-                /*for (int i = 0; i < foundRecord.name.size(); i++) {
-                    response_buf.push_back(foundRecord.name[i]);
-                }
-                response_buf.push_back(foundRecord.type);
-                response_buf.push_back(foundRecord.class_);
-                response_buf.push_back(foundRecord.ttl);
-                response_buf.push_back(foundRecord.rdlength);
-                for (int i = 0; i < foundRecord.rdlength; i++) {
-                    response_buf.push_back(foundRecord.rdata[i]);
-                }*/
-
-                //send_to(endp, response_buf);
+                *socketstr << client_profile.question_
+                           << foundRecord.name
+                           << foundRecord.type
+                           << foundRecord.class_
+                           << foundRecord.ttl
+                           << foundRecord.rdlength
+                           << foundRecord.rdata;
             }
         }
-    }
-
-    template<class T>
-    int read_name(int cur, std::span<std::uint8_t> const& buf, T& name) {
-        int pos = cur;
-        while (buf[pos] != 0) {
-            if ((buf[pos] & 0xc0) == 0xc0) {
-                pos = (static_cast<uint16_t>(buf[pos] & ~0xc0) << 8) | buf[pos + 1];
-            } else {
-                name.push_back(buf[pos]);
-                name.insert(name.end(), buf.begin() + pos + 1, buf.begin() + pos + 1 + buf[pos]);
-                pos += buf[pos] + 1;
-            }
-        }
-        return pos + 1;
-    }
-
-    void send_to(const asio::ip::udp::endpoint& endpoint, Buffer const& buffer) {
-        asio::ip::udp::socket sender(context);
-        sender.open(udp::v4());
-        sender.send_to(asio::buffer(buffer), endpoint);
     }
 
     uint16_t tid() {
@@ -447,26 +421,10 @@ private:
         return distrib(gen) << 8 | distrib(gen);
     }
 
-	struct profile {
-        asio::ip::udp::endpoint endpoint;
-        Buffer qname;
-        uint16_t qtype, qclass;
-	};
-
-    struct resource_record {
-        std::string name;
-        std::uint16_t type, class_;
-        int ttl;
-        std::uint16_t rdlength;
-        std::string rdata;
-    };
-
     asio::io_context& context;
 	asio::ip::udp::socket socket_;
     client_manager clients_;
-    //std::unordered_map<std::uint16_t, profile> client_stub;
-    //std::unordered_map<std::uint16_t, std::uint16_t> id_record;
-    std::unordered_map<std::string, resource_record> record_map;
+    std::unordered_map<std::string, Resource_Record> record_map;
 };
 
 int main()
