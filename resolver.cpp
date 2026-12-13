@@ -98,7 +98,7 @@ inline constexpr std::string ROOT_NS_IP = "198.41.0.4";
 udp::endpoint root_ns_endpoint = udp::endpoint(asio::ip::make_address(ROOT_NS_IP), DNS_PORT);
 
 struct Question {
-    Buffer qname;
+    std::string qname;
     uint16_t qtype, qclass;
 
     friend bool operator==(const Question& q1, const Question& q2) {
@@ -124,7 +124,7 @@ struct Resource_Record {
     std::string rdata;
 
     bool operator==(Question const& question) const {
-        return std::tie(name, type, class_) == std::tie(question.name, question.type, question.class_);
+        return std::tie(name, type, class_) == std::tie(question.qname, question.qtype, question.qclass);
     }
 };
 
@@ -300,20 +300,20 @@ private:
 
         std::unique_ptr<socketstream> socketstr;
 
-        auto consume_double_octet = [&]() { return Parser::consume_double_octet(buffer, cur); };
+        auto consume_uint16_t = [&]() { return Parser::consume_double_octet(buffer, cur); };
 
-        uint16_t qdcount = consume_double_octet();
-        uint16_t ancount = consume_double_octet();
-        uint16_t nscount = consume_double_octet();
-        uint16_t arcount = consume_double_octet();
+        uint16_t qdcount = consume_uint16_t();
+        uint16_t ancount = consume_uint16_t();
+        uint16_t nscount = consume_uint16_t();
+        uint16_t arcount = consume_uint16_t();
 
-        Buffer qname_;
+        std::string qname_;
         uint16_t qtype_, qclass_;
         for (auto i = 0; i < qdcount; i++) {
             qname_.clear();
             cur = Parser::read_name(HEADER_BLOCK_SIZE, buffer, qname_);
-            qtype_ = consume_double_octet();
-            qclass_ = consume_double_octet();
+            qtype_ = consume_uint16_t();
+            qclass_ = consume_uint16_t();
         }
 
         // QR=1 (query)
@@ -341,7 +341,7 @@ private:
                        << 0x0001
                        << 0x0001;
         } else {
-            auto root = client_manager.get_root_profile(id);
+            auto root = clients_.get_root_profile(id);
 
             // if QTYPE, QCLASS, QTYPE do not match the client, abort
             if ( !(clients_.get_profile(id).question_ == Question{qname_, qtype_, qclass_}) ) {
@@ -366,26 +366,26 @@ private:
                     answer_records.push_back(Parser::make_resource_record(buffer, cur));
                 }
                 
-                auto cname_records = answer_records | std::views::filter([](auto const& x) { return x->type & 0x05; })
+                auto cname_records = answer_records | std::views::filter([&](auto const& x) { return x.type & 0x05; })
                                                     | std::ranges::to<std::vector>();
                 
                 std::unordered_map<std::string_view, Resource_Record> cname_map;
                 for (auto const& r : cname_records) cname_map[r.name] = r;
 
                 Resource_Record target_record;
-                std::string_view target_name = root->question_.name;
+                std::string_view target_name = root->question_.qname;
 
                 for (int i = 0; i < 10 && cname_map.contains(target_name); i++) {
                     target_record = cname_map[target_name];
                     target_name = target_record.name;
                 }
 
-                auto target_records = answer_records | std::views::filter([](auto const& x)
-                        { return std::tie(x.question_.name, x.question_.class, x.question_.type) == std::tie(target_name, root->question.class_, root->question.type); })
+                auto target_records = answer_records | std::views::filter([&](Resource_Record const& x)
+                        { return std::tie(x.name, x.class_, x.type) == std::tie(target_name, root->question_.qclass, root->question_.qtype); })
                                                      | std::ranges::to<std::vector>();
 
                 if (!target_records.empty()) {
-                    cname_records.append_range(target_records);
+                    for (auto const& x : target_records) cname_records.push_back(x);
                     send_response(cname_records, root_ns_endpoint); // send response using one of the target_records and all of the cname records
                 } else {
                     if (cname_records.empty()) {
@@ -437,26 +437,28 @@ private:
             }
 
             
-            auto matchv = authority_records | std::views::filter([](auto const& x)
-                { return std::tie(x.name, x.type, x.class_) == std::tie(root->name, root->type, root->class_); });
+            auto matchv = authority_records | std::views::filter([&](auto const& x)
+                { return std::tie(x.name, x.type, x.class_) == std::tie(root->question_.qname, root->question_.qtype, root->question_.qclass); });
 
             std::unordered_map<std::string_view, Resource_Record> matcher;
             for (auto const& auth_record : matchv) {
                 matcher[auth_record.rdata] = auth_record;
             }
 
+            std::random_device rd;
+            std::mt19937 g(rd());
             std::shuffle(additional_records.begin(), additional_records.end(), g);
 
             std::optional<Resource_Record> referral_record;
             for (auto const& add_record : additional_records) {
-                if (auto it = matcher.find(add_record.name); it != matcher.end() && it->type == add_record.type && it->class_ == add_record.class_) {
-                    referral_record = *it;
+                if (auto it = matcher.find(add_record.name); it != matcher.end() && it->second.type == add_record.type && it->second.class_ == add_record.class_) {
+                    referral_record = it->second;
                     break;
                 }
             }
 
-            if (referral_address) {
-                send_query(id, referral_record, make_endpoint(referral_address->rdata));
+            if (referral_record) {
+                send_query(id, *referral_record, make_endpoint(referral_record->rdata));
             }
         }
     }
