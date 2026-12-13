@@ -290,8 +290,8 @@ private:
     void handle_packet(std::span<std::uint8_t> buffer, size_t length, const udp::endpoint& client_endpoint) {
         std::cout << "Received " << length << " bytes from " << client_endpoint << "\n";
 
-        uint16_t id = ntohs( static_cast<uint16_t>(buffer[0]) << 8 | buffer[1] ); // the first and second byte make up the trans id
-        uint16_t flags = ntohs( static_cast<uint16_t>(buffer[2]) << 8 | buffer[3] );
+        uint16_t id = static_cast<uint16_t>(buffer[0]) << 8 | buffer[1]; // the first and second byte make up the trans id
+        uint16_t flags = static_cast<uint16_t>(buffer[2]) << 8 | buffer[3];
 
         /*
         uint8_t QR =     buffer[2] >> 7; // the flags start on the 3rd byte
