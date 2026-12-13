@@ -497,11 +497,10 @@ private:
         socketstream stream{context, endpoint};
         auto client_profile = clients_.get_root_profile(id);
         std::uint16_t flags = client_profile->flags_;
-        std::uint16_t trans_id = tid();
 
         flags |= 0x8080;
 
-        stream << trans_id
+        stream << tid()
                << flags // QR (1), OPCODE (copied), AA (0), TC (0), RD (copied), RA (1), Z, RDCODE (0000)
                << 0x0001 // QDCOUNT
                << htons(static_cast<std::uint16_t>(records.size())) // ANSCOUNT
