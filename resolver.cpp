@@ -95,7 +95,10 @@ struct Buffer : std::vector<std::uint8_t> {
 inline constexpr auto HEADER_BLOCK_SIZE = 12;
 inline constexpr auto DNS_PORT = 53;
 inline constexpr std::string ROOT_NS_IP = "198.41.0.4";
-udp::endpoint root_ns_endpoint = udp::endpoint(asio::ip::make_address(ROOT_NS_IP), DNS_PORT);
+udp::endpoint make_endpoint(std::string_view sv) const {
+    return udp::endpoint(asio::ip::make_address(sv), DNS_PORT);
+}
+udp::endpoint root_ns_endpoint = make_endpoint(ROOT_NS_IP);
 
 struct Question {
     std::string qname;
@@ -303,7 +306,7 @@ private:
         uint8_t RD =     buffer[2] & 1;
         uint8_t RA =     buffer[3] >> 7;*/
         
-        int cur = 4;
+        int cur = sizeof(std::uint16_t) * 2; // skip id and flags
 
         std::unique_ptr<socketstream> socketstr;
 
@@ -514,10 +517,6 @@ private:
         std::mt19937 gen(rd());
         std::uniform_int_distribution<uint16_t> distrib(0, (1 << 16) - 1);
         return distrib(gen);
-    }
-
-    udp::endpoint make_endpoint(std::string_view sv) const {
-        return udp::endpoint(asio::ip::make_address(sv), DNS_PORT);
     }
 
     asio::io_context& context;
