@@ -94,7 +94,8 @@ struct Buffer : std::vector<std::uint8_t> {
 
 inline constexpr auto HEADER_BLOCK_SIZE = 12;
 inline constexpr auto DNS_PORT = 53;
-inline constexpr std::string ROOT_NS_IP = "202.12.27.33";
+inline constexpr std::string ROOT_NS_IP = "198.41.0.4";
+udp::endpoint root_ns_endpoint = udp::endpoint(asio::ip::make_address(ROOT_NS_IP), DNS_PORT);
 
 struct Question {
     Buffer qname;
@@ -121,6 +122,10 @@ struct Resource_Record {
     int ttl;
     std::uint16_t rdlength;
     std::string rdata;
+
+    bool operator==(Question const& question) const {
+        return std::tie(name, type, class_) == std::tie(question.name, question.type, question.class_);
+    }
 };
 
 struct Parser {
@@ -310,11 +315,11 @@ private:
             qclass_ = consume_double_octet();
         }
 
-        // QR
+        // QR=1 (query)
         if (flags & 0x8000) {
             clients_.add_client(id, client_endpoint, Question{qname_, qtype_, qclass_});
 
-            // RA
+            // RA=1
             if (flags & 0x100) {
                 // fetch from cache, don't send to root server
                 // but we can't right now, so just continue
@@ -323,7 +328,7 @@ private:
             std::uint16_t new_id = tid();
             clients_.link_new_id(id, new_id);
 
-            socketstr = std::make_unique<socketstream>(context, udp::endpoint(asio::ip::make_address(ROOT_NS_IP), DNS_PORT));
+            socketstr = std::make_unique<socketstream>(context, make_endpoint(ROOT_NS_IP));
 
             *socketstr << new_id
                        << 0x0000
@@ -335,10 +340,71 @@ private:
                        << 0x0001
                        << 0x0001;
         } else {
+            auto root = client_manager.get_root_profile(id);
+
             // if QTYPE, QCLASS, QTYPE do not match the client, abort
             if ( !(clients_.get_profile(id).question_ == Question{qname_, qtype_, qclass_}) ) {
                 std::cerr << "Cannot verify identity\n";
                 return;
+            }
+
+            auto pick_random_record = [](std::span<Resource_Record> s) {
+                std::random_device rd;
+                std::mt19937 g(rd());
+                std::uniform_int_distribution<> dist(0, s.size() - 1);
+                return s[dist(g)];
+            };
+
+            if (ancount) {
+                // collect CNAME records, walk the chain until you end up with an A record
+                // in the response, include the CNAME chain and all the A records that match client's request
+
+                // check Answer for the IP Address
+                std::vector<Resource_Record> answer_records;
+                for (int i = 0; i < ancount; i++) {
+                    answer_records.push_back(Parser::make_resource_record(buffer, cur));
+                }
+                
+                auto cname_records = answer_records | std::views::filter([](auto const& x) { return x->type & 0x05; })
+                                                    | std::ranges::to<std::vector>();
+                
+                std::unordered_map<std::string_view, Resource_Record> cname_map;
+                for (auto const& r : cname_records) cname_map[r.name] = r;
+
+                Resource_Record target_record;
+                std::string_view target_name = root->question_.name;
+
+                for (int i = 0; i < 10 && cname_map.contains(target_name); i++) {
+                    target_record = cname_map[target_name];
+                    target_name = target_record.name;
+                }
+
+                auto target_records = answer_records | std::views::filter([](auto const& x)
+                        { return std::tie(x.question_.name, x.question_.class, x.question_.type) == std::tie(target_name, root->question.class_, root->question.type); })
+                                                     | std::ranges::to<std::vector>();
+
+                if (!target_records.empty()) {
+                    cname_records.append_range(target_records);
+                    send_response(cname_records, root_ns_endpoint); // send response using one of the target_records and all of the cname records
+                } else {
+                    if (cname_records.empty()) {
+                        // there might be other records to check
+                        return;
+                    }
+                    // there are no records matching the client's request, but there are cname records that form a chain, the last of which
+                    // is the domain we need. Use this domain (in target_name) to do another search for the record.
+                    send_query(id, target_record, make_endpoint(target_name)); // send query to the root nameserver with target_name as the endpoint
+                }
+                return;
+            }
+            
+            // AA=1
+            if (flags & 0x400) {
+                if (ancount == 0) {
+                    // there's an issue
+                    std::cerr << "Answer is empty despite AA=1. See Authority or Additional\n";
+                    return;
+                }
             }
 
             // Answer
@@ -354,64 +420,71 @@ private:
             // The Authority section has a domain name that corresponds to a record in Additional.
             // Use RDATA from Authority and match it with NAME in Additional
 
-            // AA
-            if (flags & 0x400) {
-                // check Answer for the IP Address
-                return;
-            }
-
             bool found = false;
+
+            std::vector<Resource_Record> authority_records, additional_records;
 
             for (int i = 0; i < nscount; i++) {
                 auto r = Parser::make_resource_record(buffer, cur);
+                authority_records.push_back(r);
                 record_map[r.rdata] = r;
             }
             Resource_Record foundRecord;
             for (int i = 0; i < arcount; i++) {
                 auto temp = Parser::make_resource_record(buffer, cur);
+                additional_records.push_back(temp);
+            }
 
-                if (record_map.find(temp.name) != record_map.end()) {
-                    found = true;
-                    foundRecord = record_map[temp.name];
+            
+            auto matchv = authority_records | std::views::filter([](auto const& x)
+                { return std::tie(x.name, x.type, x.class_) == std::tie(root->name, root->type, root->class_); });
+
+            std::unordered_map<std::string_view, Resource_Record> matcher;
+            for (auto const& auth_record : matchv) {
+                matcher[auth_record.rdata] = auth_record;
+            }
+
+            std::shuffle(additional_records.begin(), additional_records.end(), g);
+
+            std::optional<Resource_Record> referral_record;
+            for (auto const& add_record : additional_records) {
+                if (auto it = matcher.find(add_record.name); it != matcher.end() && it->type == add_record.type && it->class_ == add_record.class_) {
+                    referral_record = *it;
                     break;
                 }
             }
 
-            if (found) {
-                std::uint16_t trans_id;
-                udp::endpoint endp;
-
-                // AA
-                if (flags & 0x400) {
-                    trans_id = clients_.get_root_id(id);
-                    endp = clients_.get_profile(trans_id).endpoint_;
-                } else {
-                    trans_id = tid();
-                    clients_.link_new_id(id, trans_id);
-                    endp = udp::endpoint(asio::ip::make_address(foundRecord.rdata), DNS_PORT);
-                }
-
-                socketstr = std::make_unique<socketstream>(context, endp);
-                
-                auto client_profile = clients_.get_profile(id);
-
-                // header
-                *socketstr << trans_id
-                           << 0x8180 // QR (1), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
-                           << 0x0001 // QDCOUNT
-                           << 0x0001 // ANSCOUNT
-                           << 0x0000 // NSCOUNT
-                           << 0x0000; // ARCOUNT
-
-                *socketstr << client_profile.question_
-                           << foundRecord.name
-                           << foundRecord.type
-                           << foundRecord.class_
-                           << foundRecord.ttl
-                           << foundRecord.rdlength
-                           << foundRecord.rdata;
+            if (referral_address) {
+                send_query(id, referral_record, make_endpoint(referral_address->rdata));
             }
         }
+    }
+
+    void send_query(uint16_t id, Resource_Record const& record, udp::endpoint const& endpoint) {
+        socketstream stream{context, endpoint};
+        auto client_profile = clients_.get_root_profile(id);
+        std::uint16_t trans_id = tid();
+        clients_.link_new_id(id, trans_id);
+
+        stream << trans_id
+               << 0x8180 // QR (1), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
+               << 0x0001 // QDCOUNT
+               << 0x0001 // ANSCOUNT
+               << 0x0000 // NSCOUNT
+               << 0x0000; // ARCOUNT
+
+        stream << client_profile->question_
+               << record.name
+               << record.type
+               << record.class_
+               << record.ttl
+               << record.rdlength
+               << record.rdata;
+    }
+
+    void send_response(std::span<Resource_Record> records, udp::endpoint const& endpoint) {
+        socketstream stream{context, endpoint};
+        // send response
     }
 
     uint16_t tid() {
@@ -419,6 +492,10 @@ private:
         std::mt19937 gen(rd());
         std::uniform_int_distribution<uint16_t> distrib(0, 255);
         return distrib(gen) << 8 | distrib(gen);
+    }
+
+    udp::endpoint make_endpoint(std::string_view sv) const {
+        return udp::endpoint(asio::ip::make_address(sv), DNS_PORT);
     }
 
     asio::io_context& context;
