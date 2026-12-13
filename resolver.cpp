@@ -126,6 +126,10 @@ struct Resource_Record {
     bool operator==(Question const& question) const {
         return std::tie(name, type, class_) == std::tie(question.qname, question.qtype, question.qclass);
     }
+
+    friend std::ostream& operator<<(std::ostream& os, Resource_Record const& rr) {
+        return os << rr.name << rr.type << rr.class_ << rr.ttl << rr.rdlength << rr.rdata;
+    }
 };
 
 struct Parser {
@@ -286,8 +290,8 @@ private:
     void handle_packet(std::span<std::uint8_t> buffer, size_t length, const udp::endpoint& client_endpoint) {
         std::cout << "Received " << length << " bytes from " << client_endpoint << "\n";
 
-        uint16_t id = htons( static_cast<uint16_t>(buffer[0]) << 8 | buffer[1] ); // the first and second byte make up the trans id
-        uint16_t flags = htons( static_cast<uint16_t>(buffer[2]) << 8 | buffer[3] );
+        uint16_t id = ntohs( static_cast<uint16_t>(buffer[0]) << 8 | buffer[1] ); // the first and second byte make up the trans id
+        uint16_t flags = ntohs( static_cast<uint16_t>(buffer[2]) << 8 | buffer[3] );
 
         /*
         uint8_t QR =     buffer[2] >> 7; // the flags start on the 3rd byte
@@ -386,7 +390,7 @@ private:
 
                 if (!target_records.empty()) {
                     for (auto const& x : target_records) cname_records.push_back(x);
-                    send_response(cname_records, root_ns_endpoint); // send response using one of the target_records and all of the cname records
+                    send_response(id, cname_records, root_ns_endpoint); // send response using one of the target_records and all of the cname records
                 } else {
                     if (cname_records.empty()) {
                         // there might be other records to check
@@ -463,6 +467,7 @@ private:
         }
     }
 
+    // send a query back to the root nameserver
     void send_query(uint16_t id, Resource_Record const& record, udp::endpoint const& endpoint) {
         socketstream stream{context, endpoint};
         auto client_profile = clients_.get_root_profile(id);
@@ -470,24 +475,32 @@ private:
         clients_.link_new_id(id, trans_id);
 
         stream << trans_id
-               << 0x8180 // QR (1), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
+               << 0x0100 // QR (0), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
                << 0x0001 // QDCOUNT
-               << 0x0001 // ANSCOUNT
+               << 0x0000 // ANSCOUNT
                << 0x0000 // NSCOUNT
                << 0x0000; // ARCOUNT
 
-        stream << client_profile->question_
-               << record.name
+        stream << record.name
                << record.type
-               << record.class_
-               << record.ttl
-               << record.rdlength
-               << record.rdata;
+               << record.class_;
     }
 
-    void send_response(std::span<Resource_Record> records, udp::endpoint const& endpoint) {
+    // send response back to the client with the original question and the answer
+    void send_response(std::uint16_t id, std::span<Resource_Record> records, udp::endpoint const& endpoint) {
         socketstream stream{context, endpoint};
-        // send response
+        auto client_profile = clients_.get_root_profile(id);
+        std::uint16_t trans_id = tid();
+
+        stream << trans_id
+               << 0x8180 // QR (1), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
+               << 0x0001 // QDCOUNT
+               << htons(static_cast<std::uint16_t>(records.size())) // ANSCOUNT
+               << 0x0000 // NSCOUNT
+               << 0x0000; // ARCOUNT
+        stream << client_profile->question_;
+        for (auto const& record : records)
+            stream << record;
     }
 
     uint16_t tid() {
