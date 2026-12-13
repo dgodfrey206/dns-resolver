@@ -481,7 +481,7 @@ private:
         clients_.link_new_id(id, trans_id);
 
         stream << trans_id
-               << 0x0100 // QR (0), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
+               << 0x0000 // QR (0), OPCODE (0000), AA (0), TC (0), RD (0), RA (0), Z, RDCODE (0000)
                << 0x0001 // QDCOUNT
                << 0x0000 // ANSCOUNT
                << 0x0000 // NSCOUNT
@@ -502,7 +502,7 @@ private:
         flags |= 0x8080;
 
         stream << trans_id
-               << flags // QR (1), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
+               << flags // QR (1), OPCODE (copied), AA (0), TC (0), RD (copied), RA (1), Z, RDCODE (0000)
                << 0x0001 // QDCOUNT
                << htons(static_cast<std::uint16_t>(records.size())) // ANSCOUNT
                << 0x0000 // NSCOUNT
