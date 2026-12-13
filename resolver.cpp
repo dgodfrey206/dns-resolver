@@ -228,19 +228,20 @@ struct socketbuf : std::streambuf {
 
         pbump(-static_cast<int>(r));
 
-        if (!traits_type::eq_int_type(c, traits_type::eof())) {
-            if (pbase() < pptr()) {
-                *pptr() = traits_type::to_char_type(c);
-                pbump(1);
-            } else {
-                bytes_transmitted = socket.send_to(asio::buffer(&c, 1), dest_endp);
-                if (bytes_transmitted <= 0) {
-                    return traits_type::eof();
-                }
-            }
-            return traits_type::not_eof(c);
+        if (traits_type::eq_int_type(c, traits_type::eof())) {
+            return traits_type::eof();
         }
-        return traits_type::eof();
+
+        if (pbase() < pptr()) {
+            *pptr() = traits_type::to_char_type(c);
+            pbump(1);
+        } else {
+            bytes_transmitted = socket.send_to(asio::buffer(&c, 1), dest_endp);
+            if (bytes_transmitted <= 0) {
+                return traits_type::eof();
+            }
+        }
+        return traits_type::not_eof(c);
     }
 
     int sync() override {
@@ -511,8 +512,8 @@ private:
     uint16_t tid() {
         std::random_device rd{};
         std::mt19937 gen(rd());
-        std::uniform_int_distribution<uint16_t> distrib(0, 255);
-        return distrib(gen) << 8 | distrib(gen);
+        std::uniform_int_distribution<uint16_t> distrib(0, (1 << 16) - 1);
+        return distrib(gen);
     }
 
     udp::endpoint make_endpoint(std::string_view sv) const {
