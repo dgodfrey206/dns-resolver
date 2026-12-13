@@ -232,8 +232,9 @@ struct socketbuf : std::streambuf {
                     return traits_type::eof();
                 }
             }
+            return traits_type::not_eof(c);
         }
-        return traits_type::not_eof(c);
+        return traits_type::eof();
     }
 
     int sync() override {
