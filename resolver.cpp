@@ -392,7 +392,7 @@ private:
 
                 if (!target_records.empty()) {
                     for (auto const& x : target_records) cname_records.push_back(x);
-                    send_response(id, flags, cname_records, root_ns_endpoint); // send response using one of the target_records and all of the cname records
+                    send_response(id, cname_records, root_ns_endpoint); // send response using one of the target_records and all of the cname records
                 } else {
                     if (cname_records.empty()) {
                         // there might be other records to check
