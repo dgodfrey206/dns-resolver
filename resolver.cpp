@@ -173,15 +173,17 @@ struct Parser {
 struct Profile {
     udp::endpoint endpoint_;
     Question question_;
+    std::uint16_t flags_;
 };
 
 
 struct client_manager {
     client_manager() = default;
 
-    void add_client(std::uint16_t id, const udp::endpoint& endpoint, const Question& question) {
+    void add_client(std::uint16_t id, const udp::endpoint& endpoint, const Question& question, std::uint16_t flags) {
         client_stub[id].endpoint_ = endpoint;
         client_stub[id].question_ = question;
+        client_stub[id].flags_    = flags;
     }
 
     void link_new_id(std::uint16_t orig_id, std::uint16_t next_id) {
@@ -322,7 +324,7 @@ private:
 
         // QR=1 (query)
         if (flags & 0x8000) {
-            clients_.add_client(id, client_endpoint, Question{qname_, qtype_, qclass_});
+            clients_.add_client(id, client_endpoint, Question{qname_, qtype_, qclass_}, flags);
 
             // RA=1
             if (flags & 0x100) {
@@ -390,7 +392,7 @@ private:
 
                 if (!target_records.empty()) {
                     for (auto const& x : target_records) cname_records.push_back(x);
-                    send_response(id, cname_records, root_ns_endpoint); // send response using one of the target_records and all of the cname records
+                    send_response(id, flags, cname_records, root_ns_endpoint); // send response using one of the target_records and all of the cname records
                 } else {
                     if (cname_records.empty()) {
                         // there might be other records to check
@@ -490,10 +492,13 @@ private:
     void send_response(std::uint16_t id, std::span<Resource_Record> records, udp::endpoint const& endpoint) {
         socketstream stream{context, endpoint};
         auto client_profile = clients_.get_root_profile(id);
+        std::uint16_t flags = client_profile->flags_;
         std::uint16_t trans_id = tid();
 
+        flags |= 0x8080;
+
         stream << trans_id
-               << 0x8180 // QR (1), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
+               << flags // QR (1), OPCODE (0000), AA (0), TC (0), RD (1), RA (1), Z, RDCODE (0000)
                << 0x0001 // QDCOUNT
                << htons(static_cast<std::uint16_t>(records.size())) // ANSCOUNT
                << 0x0000 // NSCOUNT
