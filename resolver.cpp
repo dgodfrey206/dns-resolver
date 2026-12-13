@@ -95,7 +95,7 @@ struct Buffer : std::vector<std::uint8_t> {
 inline constexpr auto HEADER_BLOCK_SIZE = 12;
 inline constexpr auto DNS_PORT = 53;
 inline constexpr std::string ROOT_NS_IP = "198.41.0.4";
-udp::endpoint make_endpoint(std::string_view sv) const {
+udp::endpoint make_endpoint(std::string_view sv) {
     return udp::endpoint(asio::ip::make_address(sv), DNS_PORT);
 }
 udp::endpoint root_ns_endpoint = make_endpoint(ROOT_NS_IP);
