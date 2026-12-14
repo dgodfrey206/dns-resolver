@@ -139,38 +139,37 @@ struct Resource_Record {
 struct DNS_Packet {
     std::vector<std::uint8_t> get_buffer() const {
         std::vector<std::uint8_t> buffer;
-        buffer.resize(4);
-        buffer.push_back((htons(id) >> 8) & 0xFF);
-        buffer.push_back(htons(id) & 0xFF);
-        buffer.push_back((htons(flags) >> 8) & 0xFF);
-        buffer.push_back(htons(flags) & 0xFF);
-        std::uint16_t a[] = {htons(qdcount), htons(ancount), htons(nscount), htons(arcount)};
-        std::copy(a, a + 4, std::back_inserter(buffer));
+        buffer.push_back((id >> 8) & 0xFF);
+        buffer.push_back(id & 0xFF);
+        buffer.push_back((flags >> 8) & 0xFF);
+        buffer.push_back(flags & 0xFF);
+        std::uint8_t a[] = {uint8_t((qdcount >> 8) & 0xFF), uint8_t(qdcount & 0xFF), uint8_t((ancount >> 8) & 0xFF), uint8_t(ancount & 0xFF), uint8_t((nscount >> 8) & 0xFF), uint8_t(nscount & 0xFF), uint8_t((arcount >> 8) & 0xFF), uint8_t(arcount & 0xFF)};
+        std::copy(a, a + sizeof(a)/sizeof(std::uint8_t), std::back_inserter(buffer));
         for (auto const& question : questions) {
             std::copy(question.qname_.begin(), question.qname_.end(), back_inserter(buffer));
-            buffer.push_back((htons(question.qtype_) >> 8) & 0xFF);
-            buffer.push_back(htons(question.qtype_) & 0xFF);
-            buffer.push_back((htons(question.qclass_) >> 8) & 0xFF);
-            buffer.push_back(htons(question.qclass_) & 0xFF);
+            buffer.push_back(((question.qtype_) >> 8) & 0xFF);
+            buffer.push_back((question.qtype_) & 0xFF);
+            buffer.push_back(((question.qclass_) >> 8) & 0xFF);
+            buffer.push_back((question.qclass_) & 0xFF);
         }
 
         for (auto const& v : {answers, authority, additional}) {
             for (auto const& record : v) {
                 std::copy(record.name_.begin(), record.name_.end(), back_inserter(buffer));
 
-                buffer.push_back((htons(record.type_) >> 8) & 0xFF);
-                buffer.push_back(htons(record.type_) & 0xFF);
+                buffer.push_back(((record.type_) >> 8) & 0xFF);
+                buffer.push_back((record.type_) & 0xFF);
 
-                buffer.push_back((htons(record.class_) >> 8) & 0xFF);
-                buffer.push_back(htons(record.class_) & 0xFF);
+                buffer.push_back(((record.class_) >> 8) & 0xFF);
+                buffer.push_back((record.class_) & 0xFF);
 
-                buffer.push_back(htons((record.ttl_ >> 24) & 0xFF));
-                buffer.push_back(htons((record.ttl_ >> 16) & 0xFF));
-                buffer.push_back(htons((record.ttl_ >> 8) & 0xFF));
-                buffer.push_back(htons(record.ttl_) & 0xFF);
+                buffer.push_back(((record.ttl_ >> 24) & 0xFF));
+                buffer.push_back(((record.ttl_ >> 16) & 0xFF));
+                buffer.push_back(((record.ttl_ >> 8) & 0xFF));
+                buffer.push_back((record.ttl_) & 0xFF);
 
-                buffer.push_back((htons(record.rdlength_) >> 8) & 0xFF);
-                buffer.push_back(htons(record.rdlength_) & 0xFF);
+                buffer.push_back(((record.rdlength_) >> 8) & 0xFF);
+                buffer.push_back((record.rdlength_) & 0xFF);
 
                 std::copy(record.rdata_.begin(), record.rdata_.end(), back_inserter(buffer));
             }
@@ -179,7 +178,7 @@ struct DNS_Packet {
     }
 
     bool has_referral() const {
-        bool ans = ancount == 0 && !(flags & 0x400) && !(flags & 0x000F);
+        bool ans = (ancount == 0) && !(flags & 0x400) && !(flags & 0x000F);
         for (auto const& record : authority)
             if (record.type_ == 0x02)
                 return ans;
