@@ -26,12 +26,12 @@ struct Parser {
                 if (prev == -1) prev = pos;
                 pos = (static_cast<uint16_t>(buf[pos] & ~0xc0) << 8) | buf[pos + 1];
             } else {
-                name.push_back(buf[pos] + '0');
+                name.push_back(buf[pos]);
                 name.insert(name.end(), buf.begin() + pos + 1, buf.begin() + pos + 1 + buf[pos]);
                 pos += buf[pos] + 1;
             }
         }
-        name.push_back('0');
+        name.push_back(0);
         if (prev != -1)
             return prev + 2;
         return pos + 1;
@@ -83,8 +83,9 @@ struct Parser {
     static void print_label_formatted_name(View view, std::ostream& os) {
         int pos = 0;
         while (view[pos] != 0) {
-            std::copy(view.begin() + pos, view.begin() + pos + 1 + view[pos] - '0', ostreambuf_iterator<char>(os));
-            pos += view[pos] - '0' + 1;
+            os.put(view[pos] + '0');
+            std::copy(view.begin() + pos + 1, view.begin() + pos + 1 + view[pos], ostreambuf_iterator<char>(os));
+            pos += view[pos] + 1;
         }
         os << 0;
     }
@@ -148,6 +149,7 @@ inline std::ostream& operator<<(std::ostream& os, const Question& q) {
     auto str = q.qname_;
     os << string(5, ' ') << "QNAME: ";
     Parser::print_label_formatted_name(str, os);
+    os << '\n';
     os << string(5, ' ') << "QTYPE: " << q.qtype_ << '\n';
     os << string(5, ' ') << "QCLASS: " << q.qclass_;
     return os;
