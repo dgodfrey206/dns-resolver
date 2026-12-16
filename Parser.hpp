@@ -82,8 +82,10 @@ struct Parser {
     template<class View>
     static void print_label_formatted_name(View view, std::ostream& os) {
         int pos = 0;
+        char res[6] = {};
         while (view[pos] != 0) {
-            os.put(view[pos] + '0');
+            std::to_chars(res, res + 6, view[pos]);
+            os << res;
             std::copy(view.begin() + pos + 1, view.begin() + pos + 1 + view[pos], ostreambuf_iterator<char>(os));
             pos += view[pos] + 1;
         }
@@ -123,7 +125,7 @@ struct Parser {
 
 inline std::ostream& operator<<(std::ostream& os, Resource_Record const& rr) {
     os << "----------------\n" 
-                << string(5, ' ') << "NAME: " << rr.name_ << '\n'
+                << string(5, ' ') << "NAME: "; Parser::print_label_formatted_name(rr.name_, os); os << '\n'
                 << string(5, ' ') << "TYPE: " << rr.type_ << '\n'
                 << string(5, ' ') << "CLASS: " << rr.class_ << '\n'
                 << string(5, ' ') << "TTL: " << std::dec << rr.ttl_  << '\n'
