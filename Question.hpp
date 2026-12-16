@@ -16,7 +16,6 @@ struct Question {
             name = tmp.substr(1, val + 1);
             tmp.remove_prefix(val + 1);
         }
-        name.remove_suffix(1);
         
         return name;
     }
