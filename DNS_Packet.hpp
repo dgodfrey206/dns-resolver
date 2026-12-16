@@ -1,0 +1,93 @@
+#ifndef DNS_PACKET_HPP
+#define DNS_PACKET_HPP
+
+#include <vector>
+#include <iostream>
+#include <algorithm>
+#include "Question.hpp"
+#include "Resource_Record.hpp"
+
+struct DNS_Packet {
+    std::vector<std::uint8_t> get_buffer() const {
+        std::vector<std::uint8_t> buffer;
+        auto push_bytes = [&](auto... xs) {
+            ([&](auto x) {
+                static_assert(std::is_integral_v<decltype(x)>);
+                for (int i = sizeof(x) - 1; i >= 0; i--)
+                    buffer.push_back((x >> (i * 8)) & 0xff);
+            }(xs), ...);
+        };
+
+        push_bytes(id, flags, qdcount, ancount, nscount, arcount);
+        for (auto const& question : questions) {
+            std::copy(question.qname_.begin(), question.qname_.end(), back_inserter(buffer));
+            push_bytes(question.qtype_, question.qclass_);
+        }
+
+        for (auto const& v : {answers, authority, additional}) {
+            for (auto const& record : v) {
+                std::copy(record.name_.begin(), record.name_.end(), back_inserter(buffer));
+                push_bytes(record.type_, record.class_, record.ttl_, record.rdlength_);
+                std::copy(record.rdata_.begin(), record.rdata_.end(), back_inserter(buffer));
+            }
+        }
+        return buffer;
+    }
+
+    bool has_referral() const {
+        bool ans = (ancount == 0) && !(flags & 0x400) && !(flags & 0x000F);
+        for (auto const& record : authority)
+            if (record.type_ == 0x02)
+                return ans;
+        return false;
+    }
+
+    void clear() {
+        qdcount = ancount = nscount = arcount = 0;
+        questions.clear();
+        answers.clear();
+        authority.clear();
+        additional.clear();
+    }
+
+    friend std::ostream& operator<<(std::ostream& os, DNS_Packet const& packet) {
+        os << "ID: " << std::hex << packet.id << "\nFlags: " << std::bitset<16>(packet.flags) << '\n';
+        os << "QDCOUNT: "   << std::dec << packet.qdcount
+           << "\nANCOUNT: " << std::dec << packet.ancount
+           << "\nNSCOUNT: " << std::dec << packet.nscount
+           << "\nARCOUNT: " << std::dec << packet.arcount << '\n';
+        if (packet.qdcount) {
+            os << "Start Questions:\n";
+            for (auto const& q : packet.questions) {
+                os << q << '\n';
+            }
+        } else os << "No Question Section\n";
+        if (packet.ancount) {
+            os << "Start Authority:\n";
+            os << "Start Answers:\n";
+            for (auto const& s : packet.answers) {
+                os << s << '\n';
+            }
+        } else os << "No Answer Section\n";
+        if (packet.nscount) {
+            os << "Start Authority:\n";
+            for (auto const& s : packet.authority) {
+                os << s << '\n';
+            }
+        } else os << "No Authority Section\n";
+        if (packet.arcount) {
+            os << "Start Additional:\n";
+            for (auto const& s : packet.additional) {
+                os << s << '\n';
+            }
+        } else os << "No Additional Section";
+        return os;
+    }
+
+    std::uint16_t id, flags;
+    std::uint16_t qdcount, ancount, nscount, arcount;
+    std::vector<Question> questions;
+    std::vector<Resource_Record> answers, authority, additional;
+};
+
+#endif
