@@ -82,10 +82,10 @@ struct Parser {
     template<class View>
     static void print_label_formatted_name(View view, std::ostream& os) {
         int pos = 0;
-        char res[6] = {};
         while (view[pos] != 0) {
-            std::to_chars(res, res + 6, view[pos]);
-            os << res;
+            char label[6] = {};
+            std::to_chars(label, label + 6, view[pos]);
+            os << label;
             std::copy(view.begin() + pos + 1, view.begin() + pos + 1 + view[pos], ostreambuf_iterator<char>(os));
             pos += view[pos] + 1;
         }

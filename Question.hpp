@@ -11,12 +11,11 @@ struct Question {
     std::string_view get_tld() const {
         std::string_view name, tmp = qname_;
         int val = 0;
-        while (tmp.front() != '0') {
-            val = tmp.front() - '0';
-            name = tmp.substr(1, val + 1);
+        while (tmp.front() != 0) {
+            val = tmp.front();
+            name = tmp.substr(0, val + 2); // val + 2 is the count. Counting from the index 0 a substring of length val+2 is desired
             tmp.remove_prefix(val + 1);
         }
-        
         return name;
     }
 
