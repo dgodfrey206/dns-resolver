@@ -66,7 +66,6 @@ struct DNS_Packet {
             }
         } else os << "No Question Section\n";
         if (packet.ancount) {
-            os << "Start Authority:\n";
             os << "Start Answers:\n";
             for (auto const& s : packet.answers) {
                 os << s << '\n';
