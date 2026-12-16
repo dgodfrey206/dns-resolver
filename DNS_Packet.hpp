@@ -45,6 +45,34 @@ struct DNS_Packet {
         return false;
     }
 
+    enum class RecordType {
+        ANSWER,
+        AUTHORITY,
+        ADDITIONAL
+    };
+
+    void add_question(Question const& question) {
+        questions.push_back(question);
+        qdcount++;
+    }
+
+    void add_record(Resource_Record const& record, RecordType type) {
+        switch (type) {
+        case RecordType::ANSWER: 
+            answers.push_back(record);
+            ancount++;
+            break;
+        case RecordType::AUTHORITY:
+            authority.push_back(record);
+            nscount++;
+            break;
+        case RecordType::ADDITIONAL:
+            additional.push_back(record);
+            arcount++;
+            break;
+        }
+    }
+
     void clear() {
         qdcount = ancount = nscount = arcount = 0;
         questions.clear();
