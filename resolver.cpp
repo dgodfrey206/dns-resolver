@@ -161,27 +161,18 @@ struct Resource_Record {
                   << string(5, ' ') << "RDLENGTH: " << std::dec << rr.rdlength_ << '\n'
                   << string(5, ' ') << "RDATA: ";
 
-        const char* sep = "";
         switch (rr.type_) {
         case 0x2:
         case 0x5:
             rr.print_label_formatted_name(rr.rdata_, os);
             break;
         case 0x1:
-            sep = "";
-            os << rr.rdata_;
-            break;
         case 0x1c:
-            sep = "";
-            for (int i = 0; i < rr.rdlength_; i += 2) {
-                os << sep << std::hex << static_cast<int>(rr.rdata_[i]) << ":" << static_cast<int>(rr.rdata_[i + 1]);
-                sep = ":";
-            }
+            os << rr.rdata_;
             break;
         }
 
-        
-        return os << 0;
+        return os;
     }
 };
 
@@ -317,12 +308,12 @@ struct Parser {
             break;
         }
         case 0x1c: {
-            const char* sep = nullptr;
+            const char* sep = "";
             for (int i = 0; i < res.rdlength_; i += 2, cur += 2) {
                 std::uint16_t value = buffer[cur] << 8 | buffer[cur+1];
                 char temp[5] = {};
-                std::to_chars_result result = std::to_chars(temp, temp + 4, value, 16);
-                if (sep) res.rdata_ += sep;
+                std::to_chars(temp, temp + 4, value, 16);
+                res.rdata_ += sep;
                 res.rdata_ += temp;
                 sep = ":";
             }
