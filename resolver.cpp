@@ -156,6 +156,7 @@ private:
     void upstream_query(std::shared_ptr<asio::ip::udp::socket> socket, std::vector<std::uint8_t> buffer, std::uint16_t id, const udp::endpoint& endpoint) {
         auto reply_buffer = std::make_shared<std::vector<std::uint8_t>>(4096);
         auto remote_endpoint = std::make_shared<asio::ip::udp::endpoint>();
+        
         socket->async_send_to(asio::buffer(buffer), endpoint, [this, id, socket, reply_buffer, remote_endpoint](const asio::error_code& ec, std::size_t bytes) {
             if (!ec && bytes > 0) {
                 socket->async_receive_from(asio::buffer(*reply_buffer), *remote_endpoint,
@@ -174,8 +175,6 @@ private:
     void on_upstream_reply(std::shared_ptr<asio::ip::udp::socket> socket, std::span<std::uint8_t> buffer, std::uint16_t id) {
         DNS_Packet packet = Parser::parse_dns(buffer);
         auto root = clients_.get_root_profile(id);
-        cout << "Response from root server:\n";
-        cout<<packet<<endl;
 
         if (packet.has_referral()) {
             cout << "on_upstream_reply: has referral is true\n";
@@ -191,18 +190,26 @@ private:
             std::optional<Resource_Record> referral_record;
             for (auto const& add_record : packet.additional) {
                 if (auto it = map.find(add_record.name_); it != map.end()) {
-                    referral_record = it->second;
+                    referral_record = add_record;
                     break;
                 }
             }
 
             if (referral_record) {
                 std::cout << "Referral record found\n";
-                packet.id = tid();
-                clients_.link_new_id(id, packet.id);
-                packet.authority.clear();
-                packet.additional.clear();
-                upstream_query(socket, packet.get_buffer(), packet.id, make_endpoint(referral_record->rdata_));
+                auto new_packet = packet;
+                new_packet.id = tid();
+                new_packet.flags = 0;
+
+                clients_.link_new_id(id, new_packet.id);
+
+                new_packet.clear();
+                new_packet.add_question(packet.questions.back());
+
+                cout << "Sending this packet to " << referral_record->rdata_ << "\n";
+                cout << new_packet << endl;
+
+                upstream_query(socket, new_packet.get_buffer(), new_packet.id, make_endpoint(referral_record->rdata_));
             }
         } else {
             LOG("no referral");
@@ -272,16 +279,6 @@ int main()
     asio::io_context io_context;
     dns_resolver dns(io_context, 8080);
     io_context.run();
-
-    /*std::vector<std::uint8_t> buffer(2, 0);
-    uint8_t x = 0x80;
-    buffer[1] = 0x01;
-    memcpy(&buffer[0], &x, sizeof(x));
-    uint16_t flags = static_cast<uint16_t>(buffer[0]) << 8 | buffer[1];
-    std::cout << std::bitset<16>(flags) << endl;
-    // buffer[0] = 00000000
-    // buffer[1] = 10000000
-    */
   }
   catch (std::exception& e) {
     std::cerr << "Exception message: " << e.what() << std::endl;
