@@ -8,6 +8,7 @@
 #include "Resource_Record.hpp"
 #include "Question.hpp"
 #include "DNS_Packet.hpp"
+#include "Utility.hpp"
 using namespace std;
 
 struct Parser {
