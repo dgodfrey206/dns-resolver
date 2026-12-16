@@ -7,6 +7,9 @@
 #include "Question.hpp"
 #include "Resource_Record.hpp"
 
+inline std::ostream& operator<<(std::ostream& os, const Resource_Record& q);
+inline std::ostream& operator<<(std::ostream& os, const Question& q);
+
 struct DNS_Packet {
     std::vector<std::uint8_t> get_buffer() const {
         std::vector<std::uint8_t> buffer;
