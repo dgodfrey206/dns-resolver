@@ -84,15 +84,6 @@ Answer/Authority/Additional Format
 
 #define LOG(x) std::cout << __PRETTY_FUNCTION__ << ": " << x << endl
 
-struct Buffer : std::vector<std::uint8_t> {
-    friend std::ostream& operator<<(std::ostream& os, Buffer const& buffer) {
-        for (auto const& x : buffer) {
-            os << x;
-        }
-        return os;
-    }
-};
-
 inline constexpr auto HEADER_BLOCK_SIZE = 12;
 inline constexpr auto DNS_PORT = 53;
 inline constexpr std::string ROOT_NS_IP = "198.41.0.4";
@@ -105,6 +96,18 @@ struct Question {
     std::string qname_;
     uint16_t qtype_, qclass_;
 
+    std::string_view get_tld() const {
+        std::string_view name, tmp = qname_;
+        int val = 0;
+        while (tmp.front() != '0') {
+            val = tmp.front() - '0';
+            name = tmp.substr(1, val + 1);
+            tmp.remove_prefix(val + 1);
+        }
+        name.remove_suffix(1);
+        return name;
+    }
+
     friend bool operator==(const Question& q1, const Question& q2) {
         return std::tie(q1.qname_, q1.qtype_, q1.qclass_) == std::tie(q2.qname_, q2.qtype_, q2.qclass_);
     }
@@ -114,8 +117,17 @@ struct Question {
     }
 
     friend std::ostream& operator<<(std::ostream& os, const Question& q) {
-        std::copy(q.qname_.begin(), q.qname_.end(), std::ostream_iterator<Buffer::value_type>{os});
-        os << q.qtype_ << q.qclass_;
+        int pos = 0;
+        auto str = q.qname_;
+        os << string(5, ' ') << "QNAME: ";
+        while (str[pos] != 0) {
+            os << static_cast<int>(str[pos]);
+            std::copy(str.begin() + pos + 1, str.begin() + pos + 1 + str[pos], ostreambuf_iterator<char>(os));
+            pos += str[pos] + 1;
+        }
+        os << 0 << '\n';
+        os << string(5, ' ') << "QTYPE: " << q.qtype_ << '\n';
+        os << string(5, ' ') << "QCLASS: " << q.qclass_;
         return os;
     }
 };
@@ -123,7 +135,7 @@ struct Question {
 struct Resource_Record {
     std::string name_;
     std::uint16_t type_, class_;
-    int ttl_;
+    unsigned int ttl_;
     std::uint16_t rdlength_;
     std::string rdata_;
 
@@ -131,46 +143,69 @@ struct Resource_Record {
         return std::tie(name_, type_, class_) == std::tie(question.qname_, question.qtype_, question.qclass_);
     }
 
+    void print_label_formatted_name(std::string_view sv, std::ostream& os) const {
+        int pos = 0;
+        while (sv[pos] != 0) {
+            os << std::dec << static_cast<int>(sv[pos]);
+            std::copy(sv.begin() + pos + 1, sv.begin() + pos + 1 + sv[pos], ostreambuf_iterator<char>(os));
+            pos += sv[pos] + 1;
+        }
+    }
+
     friend std::ostream& operator<<(std::ostream& os, Resource_Record const& rr) {
-        return os << rr.name_ << htons(rr.type_) << htons(rr.class_) << htons(rr.ttl_) << htons(rr.rdlength_) << rr.rdata_;
+        os << "----------------\n" 
+                  << string(5, ' ') << "NAME: " << rr.name_ << '\n'
+                  << string(5, ' ') << "TYPE: " << rr.type_ << '\n'
+                  << string(5, ' ') << "CLASS: " << rr.class_ << '\n'
+                  << string(5, ' ') << "TTL: " << std::dec << rr.ttl_  << '\n'
+                  << string(5, ' ') << "RDLENGTH: " << std::dec << rr.rdlength_ << '\n'
+                  << string(5, ' ') << "RDATA: ";
+
+        const char* sep = "";
+        switch (rr.type_) {
+        case 0x2:
+        case 0x5:
+            rr.print_label_formatted_name(rr.rdata_, os);
+            break;
+        case 0x1:
+            sep = "";
+            os << rr.rdata_;
+            break;
+        case 0x1c:
+            sep = "";
+            for (int i = 0; i < rr.rdlength_; i += 2) {
+                os << sep << std::hex << static_cast<int>(rr.rdata_[i]) << ":" << static_cast<int>(rr.rdata_[i + 1]);
+                sep = ":";
+            }
+            break;
+        }
+
+        
+        return os << 0;
     }
 };
 
 struct DNS_Packet {
     std::vector<std::uint8_t> get_buffer() const {
         std::vector<std::uint8_t> buffer;
-        buffer.push_back((id >> 8) & 0xFF);
-        buffer.push_back(id & 0xFF);
-        buffer.push_back((flags >> 8) & 0xFF);
-        buffer.push_back(flags & 0xFF);
-        std::uint8_t a[] = {uint8_t((qdcount >> 8) & 0xFF), uint8_t(qdcount & 0xFF), uint8_t((ancount >> 8) & 0xFF), uint8_t(ancount & 0xFF), uint8_t((nscount >> 8) & 0xFF), uint8_t(nscount & 0xFF), uint8_t((arcount >> 8) & 0xFF), uint8_t(arcount & 0xFF)};
-        std::copy(a, a + sizeof(a)/sizeof(std::uint8_t), std::back_inserter(buffer));
+        auto push_bytes = [&](auto... xs) {
+            ([&](auto x) {
+                static_assert(std::is_integral_v<decltype(x)>);
+                for (int i = sizeof(x) - 1; i >= 0; i--)
+                    buffer.push_back((x >> (i * 8)) & 0xff);
+            }(xs), ...);
+        };
+
+        push_bytes(id, flags, qdcount, ancount, nscount, arcount);
         for (auto const& question : questions) {
             std::copy(question.qname_.begin(), question.qname_.end(), back_inserter(buffer));
-            buffer.push_back(((question.qtype_) >> 8) & 0xFF);
-            buffer.push_back((question.qtype_) & 0xFF);
-            buffer.push_back(((question.qclass_) >> 8) & 0xFF);
-            buffer.push_back((question.qclass_) & 0xFF);
+            push_bytes(question.qtype_, question.qclass_);
         }
 
         for (auto const& v : {answers, authority, additional}) {
             for (auto const& record : v) {
                 std::copy(record.name_.begin(), record.name_.end(), back_inserter(buffer));
-
-                buffer.push_back(((record.type_) >> 8) & 0xFF);
-                buffer.push_back((record.type_) & 0xFF);
-
-                buffer.push_back(((record.class_) >> 8) & 0xFF);
-                buffer.push_back((record.class_) & 0xFF);
-
-                buffer.push_back(((record.ttl_ >> 24) & 0xFF));
-                buffer.push_back(((record.ttl_ >> 16) & 0xFF));
-                buffer.push_back(((record.ttl_ >> 8) & 0xFF));
-                buffer.push_back((record.ttl_) & 0xFF);
-
-                buffer.push_back(((record.rdlength_) >> 8) & 0xFF);
-                buffer.push_back((record.rdlength_) & 0xFF);
-
+                push_bytes(record.type_, record.class_, record.ttl_, record.rdlength_);
                 std::copy(record.rdata_.begin(), record.rdata_.end(), back_inserter(buffer));
             }
         }
@@ -193,6 +228,40 @@ struct DNS_Packet {
         additional.clear();
     }
 
+    friend std::ostream& operator<<(std::ostream& os, DNS_Packet const& packet) {
+        os << "ID: " << std::hex << packet.id << "\nFlags: " << std::bitset<16>(packet.flags) << '\n';
+        os << "QDCOUNT: "   << std::dec << packet.qdcount
+           << "\nANCOUNT: " << std::dec << packet.ancount
+           << "\nNSCOUNT: " << std::dec << packet.nscount
+           << "\nARCOUNT: " << std::dec << packet.arcount << '\n';
+        if (packet.qdcount) {
+            os << "Start Questions:\n";
+            for (auto const& q : packet.questions) {
+                os << q << '\n';
+            }
+        } else os << "No Question Section\n";
+        if (packet.ancount) {
+            os << "Start Authority:\n";
+            os << "Start Answers:\n";
+            for (auto const& s : packet.answers) {
+                os << s << '\n';
+            }
+        } else os << "No Answer Section\n";
+        if (packet.nscount) {
+            os << "Start Authority:\n";
+            for (auto const& s : packet.authority) {
+                os << s << '\n';
+            }
+        } else os << "No Authority Section\n";
+        if (packet.arcount) {
+            os << "Start Additional:\n";
+            for (auto const& s : packet.additional) {
+                os << s << '\n';
+            }
+        } else os << "No Additional Section";
+        return os;
+    }
+
     std::uint16_t id, flags;
     std::uint16_t qdcount, ancount, nscount, arcount;
     std::vector<Question> questions;
@@ -208,9 +277,10 @@ struct Parser {
 
     template<class T>
     static int read_name(int cur, std::span<std::uint8_t> const& buf, T& name) {
-        int pos = cur;
+        int pos = cur, prev = -1;
         while (buf[pos] != 0) {
             if ((buf[pos] & 0xc0) == 0xc0) {
+                if (prev == -1) prev = pos;
                 pos = (static_cast<uint16_t>(buf[pos] & ~0xc0) << 8) | buf[pos + 1];
             } else {
                 name.push_back(buf[pos]);
@@ -218,21 +288,51 @@ struct Parser {
                 pos += buf[pos] + 1;
             }
         }
+        name.push_back(0);
+        if (prev != -1)
+            return prev + 2;
         return pos + 1;
     }
 
     static Resource_Record make_resource_record(std::span<std::uint8_t> buffer, int& cur) {
         Resource_Record res;
-        std::string name, rdata;
         cur = read_name(cur, buffer, res.name_);
         res.type_ = consume_double_octet(buffer, cur);
         res.class_ = consume_double_octet(buffer, cur);
         res.ttl_ = consume_double_octet(buffer, cur);
         res.ttl_ = (res.ttl_ << 16) | consume_double_octet(buffer, cur);
         res.rdlength_ = consume_double_octet(buffer, cur);
-        for (int i = 0; i < res.rdlength_; i++) {
-            res.rdata_ += buffer[cur++];
+        switch (res.type_) {
+        case 0x2:
+        case 0x5:
+            cur = read_name(cur, buffer, res.rdata_);
+            break;
+        case 0x1: {
+            const char* sep = "";
+            for (int i = 0; i < res.rdlength_; i++) {
+                res.rdata_ += sep + std::to_string(static_cast<std::uint8_t>(buffer[cur++]));
+                sep = ".";
+            }
+            res.rdata_.pop_back();
+            break;
         }
+        case 0x1c: {
+            const char* sep = nullptr;
+            for (int i = 0; i < res.rdlength_; i += 2, cur += 2) {
+                std::uint16_t value = buffer[cur] << 8 | buffer[cur+1];
+                char temp[5] = {};
+                std::to_chars_result result = std::to_chars(temp, temp + 4, value, 16);
+                if (sep) res.rdata_ += sep;
+                res.rdata_ += temp;
+                sep = ":";
+            }
+            break;
+        }
+        default:
+            cur += res.rdlength_;
+            break;
+        }
+
         return res;
     }
 };
@@ -283,55 +383,6 @@ private:
     std::unordered_map<std::uint16_t, std::uint16_t> id_record;
 };
 
-struct socketbuf : std::streambuf {
-    socketbuf(asio::io_context& io_context, const udp::endpoint& p_endp) : socket(io_context), dest_endp(p_endp) {
-        socket.open(udp::v4());
-        setp(buffer.data(), buffer.data() + buffer.size());
-    }
-
-    int_type overflow(int_type c) override {
-        std::size_t r = pptr() - pbase();
-        std::size_t bytes_transmitted = socket.send_to(asio::buffer(buffer, r), dest_endp);
-        if (bytes_transmitted <= 0) {
-            return traits_type::eof();
-        }
-
-        pbump(-static_cast<int>(r));
-
-        if (traits_type::eq_int_type(c, traits_type::eof())) {
-            return traits_type::eof();
-        }
-
-        if (pbase() < pptr()) {
-            *pptr() = traits_type::to_char_type(c);
-            pbump(1);
-        } else {
-            bytes_transmitted = socket.send_to(asio::buffer(&c, 1), dest_endp);
-            if (bytes_transmitted <= 0) {
-                return traits_type::eof();
-            }
-        }
-        return traits_type::not_eof(c);
-    }
-
-    int sync() override {
-        return traits_type::eq_int_type(overflow(traits_type::eof()), traits_type::eof()) ? -1 : 0;
-    }
-private:
-    udp::socket socket;
-    udp::endpoint dest_endp;
-    std::array<char_type, 1000> buffer{};
-};
-
-struct socketstream
-    : std::ostream
-    , private virtual socketbuf {
-        socketstream(asio::io_context& io_context, const udp::endpoint& endpoint)
-            : socketbuf(io_context, endpoint)
-            , std::ostream(this)
-    { }
-};
-
 class dns_resolver {
 public:
     dns_resolver(asio::io_context& io_context, uint16_t port)
@@ -362,7 +413,7 @@ private:
     }
 
     DNS_Packet parse_dns(std::span<std::uint8_t> buffer) {
-        DNS_Packet packet;
+        DNS_Packet packet{};
         packet.id = static_cast<uint16_t>(buffer[0]) << 8 | buffer[1]; // the first and second byte make up the trans id
         packet.flags = static_cast<uint16_t>(buffer[2]) << 8 | buffer[3];
         
@@ -395,6 +446,7 @@ private:
         std::cout << "Received " << length << " bytes from " << client_endpoint << "\n";
 
         DNS_Packet packet = parse_dns(buffer);
+        cout << packet << endl;
 
         // QR=0 (query)
         if ((packet.flags & 0x8000) == 0) {
@@ -416,6 +468,9 @@ private:
             temp.authority.clear();
             temp.additional.clear();
 
+            std::cout << "Sending this packet to root server: \n";
+            std::cout << temp << endl;
+
             auto resolver_socket = std::make_shared<asio::ip::udp::socket>(context);
             auto temp_buffer = temp.get_buffer();
             resolver_socket->open(udp::v4());
@@ -427,26 +482,33 @@ private:
     void upstream_query(std::shared_ptr<asio::ip::udp::socket> socket, std::vector<std::uint8_t> buffer, std::uint16_t id, const udp::endpoint& endpoint) {
         auto reply_buffer = std::make_shared<std::vector<std::uint8_t>>(4096);
         auto remote_endpoint = std::make_shared<asio::ip::udp::endpoint>();
-        socket->async_send_to(asio::buffer(buffer), endpoint, [buffer](const asio::error_code& ec, std::size_t bytes) { LOG(ec.message()); });
-        socket->async_receive_from(
-            asio::buffer(*reply_buffer), *remote_endpoint,
-            [this, socket, reply_buffer, id](const asio::error_code& error, size_t bytes_read) {
-                if (!error && bytes_read > 0) {
-                    std::cout << "Calling on_upstream_reply\n";
-                    on_upstream_reply(socket, *reply_buffer, id);
-                } else {
-                    std::cerr << "Receive error: " << error.message() << "\n";
-                }
-            });
+        socket->async_send_to(asio::buffer(buffer), endpoint, [this, id, socket, reply_buffer, remote_endpoint](const asio::error_code& ec, std::size_t bytes) {
+            if (!ec && bytes > 0) {
+                socket->async_receive_from(asio::buffer(*reply_buffer), *remote_endpoint,
+                [this, socket, reply_buffer, id](const asio::error_code& error, size_t bytes_read) {
+                    if (!error && bytes_read > 0) {
+                        std::cout << "Calling on_upstream_reply\n";
+                        on_upstream_reply(socket, *reply_buffer, id);
+                    } else {
+                        std::cerr << "Receive error: " << error.message() << "\n";
+                    }
+                });
+            }
+         });
     }
 
     void on_upstream_reply(std::shared_ptr<asio::ip::udp::socket> socket, std::span<std::uint8_t> buffer, std::uint16_t id) {
         DNS_Packet packet = parse_dns(buffer);
         auto root = clients_.get_root_profile(id);
-        cout << "on_upstream_reply:\n";
+        cout << "Response from root server:\n";
+        cout << packet << endl;
+
         if (packet.has_referral()) {
             cout << "on_upstream_reply: has referral is true\n";
-            auto auths = packet.authority | std::views::filter([&](auto const& x) { return x.name_ == root->question_.qname_; }) | std::ranges::to<std::vector>();
+            auto auths = packet.authority | std::views::filter([&](auto const& x)
+            {  return x.name_ == root->question_.qname_ || x.name_ == root->question_.get_tld(); }) | std::ranges::to<std::vector>();
+
+            assert(auths.size() > 0);
 
             std::unordered_map<std::string_view, Resource_Record> map;
             for (auto const& record : auths)
@@ -461,13 +523,16 @@ private:
             }
 
             if (referral_record) {
+                std::cout << "Referral record found\n";
                 packet.id = tid();
                 clients_.link_new_id(id, packet.id);
                 packet.authority.clear();
                 packet.additional.clear();
                 upstream_query(socket, packet.get_buffer(), packet.id, make_endpoint(referral_record->rdata_));
             }
-        } else {LOG("no referral");
+        } else {
+            LOG("no referral");
+            //std::cout << packet;
             auto cname_records = packet.answers | std::views::filter([&](auto const& x) { return x.type_ == 0x05; })
                                                 | std::ranges::to<std::vector>();
             
