@@ -153,28 +153,35 @@ private:
     }
 
     
-    void upstream_query(std::shared_ptr<asio::ip::udp::socket> socket, std::vector<std::uint8_t> buffer, std::uint16_t id, const udp::endpoint& endpoint) {
+    void upstream_query(std::shared_ptr<asio::ip::udp::socket> socket,
+                        std::vector<std::uint8_t> buffer,
+                        std::uint16_t id, const udp::endpoint& endpoint, 
+                        bool check=false) {
         auto reply_buffer = std::make_shared<std::vector<std::uint8_t>>(4096);
         auto remote_endpoint = std::make_shared<asio::ip::udp::endpoint>();
         
-        socket->async_send_to(asio::buffer(buffer), endpoint, [this, id, socket, reply_buffer, remote_endpoint](const asio::error_code& ec, std::size_t bytes) {
-            if (!ec && bytes > 0) {
-                socket->async_receive_from(asio::buffer(*reply_buffer), *remote_endpoint,
-                [this, socket, reply_buffer, id](const asio::error_code& error, size_t bytes_read) {
-                    if (!error && bytes_read > 0) {
-                        std::cout << "Calling on_upstream_reply\n";
-                        on_upstream_reply(socket, *reply_buffer, id);
-                    } else {
-                        std::cerr << "Receive error: " << error.message() << "\n";
-                    }
-                });
+        socket->async_send_to(asio::buffer(buffer), endpoint, [=, this](const asio::error_code& ec, std::size_t bytes) {
+            if (ec || bytes == 0) {
+                std::cerr << "Send error: " << ec.message() << '\n';
             }
          });
+
+         socket->async_receive_from(asio::buffer(*reply_buffer), *remote_endpoint,
+            [=, this](const asio::error_code& error, size_t bytes_read) {
+                if (!error && bytes_read > 0) {
+                    std::cout << "Calling on_upstream_reply\n";
+                    on_upstream_reply(socket, *reply_buffer, id);
+                } else {
+                    std::cerr << "Receive error: " << error.message() << "\n";
+                }
+            });
     }
 
     void on_upstream_reply(std::shared_ptr<asio::ip::udp::socket> socket, std::span<std::uint8_t> buffer, std::uint16_t id) {
         DNS_Packet packet = Parser::parse_dns(buffer);
         auto root = clients_.get_root_profile(id);
+        cout << "Response from root server:\n";
+        cout << packet << endl;
 
         if (packet.has_referral()) {
             cout << "on_upstream_reply: has referral is true\n";
@@ -209,7 +216,7 @@ private:
                 cout << "Sending this packet to " << referral_record->rdata_ << "\n";
                 cout << new_packet << endl;
 
-                upstream_query(socket, new_packet.get_buffer(), new_packet.id, make_endpoint(referral_record->rdata_));
+                upstream_query(socket, new_packet.get_buffer(), new_packet.id, make_endpoint(referral_record->rdata_),true);
             }
         } else {
             LOG("no referral");

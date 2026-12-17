@@ -12,6 +12,9 @@ inline constexpr std::string_view ROOT_NS_IP = "198.41.0.4";
 asio::ip::udp::endpoint make_endpoint(std::string_view sv) {
     return asio::ip::udp::endpoint(asio::ip::make_address(sv), DNS_PORT);
 }
+asio::ip::udp::endpoint make_ipv6_endpoint(std::string_view sv) {
+    return asio::ip::udp::endpoint(asio::ip::make_address(sv), DNS_PORT);
+}
 asio::ip::udp::endpoint root_ns_endpoint = make_endpoint(ROOT_NS_IP);
 
 #endif

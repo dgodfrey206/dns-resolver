@@ -60,10 +60,10 @@ struct Parser {
         }
         case 0x1c: { // iPv6
             const char* sep = "";
-            char temp[5] = {};
             for (int i = 0; i < res.rdlength_; i += 2, cur += 2) {
-                std::uint16_t value = buffer[cur] << 8 | buffer[cur+1];
-                std::to_chars(temp, temp + 4, value, 16);
+                char temp[5] = {};
+                std::uint16_t value = static_cast<std::uint16_t>(buffer[cur]) << 8 | buffer[cur+1];
+                std::to_chars(temp, temp + 5, value, 16);
                 res.rdata_ += sep;
                 res.rdata_ += temp;
                 sep = ":";
