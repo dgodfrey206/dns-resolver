@@ -18,7 +18,7 @@ void send_packet(udp::socket& socket, udp::endpoint& endpoint) {
 		0x00, 0x01, // Questions count
 		0x00, 0x00, // Answer RRs
 		0x00, 0x00, // Authority RRs
-		0x00, 0x01, // Additional RRs
+		0x00, 0x00, // Additional RRs
 		0x6, 'g', 'o', 'o', 'g', 'l', 'e', 0x3, 'c', 'o', 'm', 0x0,
 		0x0, 0x01, // Question Type (A Record)
 		0x0, 0x01 // Question Class
@@ -27,7 +27,7 @@ void send_packet(udp::socket& socket, udp::endpoint& endpoint) {
 	socket.async_send_to(buffer, endpoint, [&](const asio::error_code& err, std::size_t sz) {
 		if (!err && sz > 0) {
 			std::cout << "Successfully sent " << sz << " bytes\n";
-			wait_for_response(socket);
+			//wait_for_response(socket);
 		} else {
 			std::cerr << "Failed to send packet\n";
 		}
