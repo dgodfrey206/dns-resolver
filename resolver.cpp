@@ -90,7 +90,7 @@ Answer/Authority/Additional Format
 class dns_resolver {
 public:
     dns_resolver(asio::io_context& io_context, uint16_t port)
-        : context(io_context), socket_(context, asio::ip::udp::endpoint(asio::ip::udp::v4(), port))
+        : context(io_context), socket_(context)
     {
         std::cout << "Server started!\n";
         start_receive();
