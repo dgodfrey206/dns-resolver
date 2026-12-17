@@ -103,7 +103,7 @@ private:
 
         socket_.async_receive_from(
             asio::buffer(*buffer), *remote_endpoint,
-            [this, buffer, remote_endpoint](const asio::error_code& error, size_t bytes_read) {
+            [this, =](const asio::error_code& error, size_t bytes_read) {
                 if (socket_.is_open()) {
                     start_receive();
                 }
@@ -124,7 +124,6 @@ private:
 
         // QR=0 (query)
         if ((packet.flags & 0x8000) == 0) {
-            std::cout << "Query\n";
             clients_.add_client(packet.id, client_endpoint, packet.questions.back(), packet.flags);
 
             // RA=1
@@ -148,44 +147,33 @@ private:
             auto resolver_socket = std::make_shared<asio::ip::udp::socket>(context);
             auto temp_buffer = temp.get_buffer();
             resolver_socket->open(udp::v4());
-            upstream_query(resolver_socket, temp_buffer, temp.id, root_ns_endpoint);
+            upstream_query(resolver_socket, temp_buffer, root_ns_endpoint);
+        } else {
+            on_upstream_reply(socket, buffer, packet);
         }
     }
 
     
-    void upstream_query(std::shared_ptr<asio::ip::udp::socket> socket,
+    void upstream_query(const asio::ip::udp::socket& socket,
                         std::vector<std::uint8_t> buffer,
-                        std::uint16_t id, const udp::endpoint& endpoint, 
-                        bool check=false) {
-        auto reply_buffer = std::make_shared<std::vector<std::uint8_t>>(4096);
-        auto remote_endpoint = std::make_shared<asio::ip::udp::endpoint>();
-        
-        socket->async_send_to(asio::buffer(buffer), endpoint, [=, this](const asio::error_code& ec, std::size_t bytes) {
+                        const udp::endpoint& endpoint) {
+        socket->async_send_to(asio::buffer(buffer), endpoint, [](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes == 0) {
                 std::cerr << "Send error: " << ec.message() << '\n';
             }
          });
 
-         socket->async_receive_from(asio::buffer(*reply_buffer), *remote_endpoint,
-            [=, this](const asio::error_code& error, size_t bytes_read) {
-                if (!error && bytes_read > 0) {
-                    std::cout << "Calling on_upstream_reply\n";
-                    on_upstream_reply(socket, *reply_buffer, id);
-                } else {
-                    std::cerr << "Receive error: " << error.message() << "\n";
-                }
-            });
+         start_receive();
     }
 
-    void on_upstream_reply(std::shared_ptr<asio::ip::udp::socket> socket, std::span<std::uint8_t> buffer, std::uint16_t id) {
-        DNS_Packet packet = Parser::parse_dns(buffer);
-        auto root = clients_.get_root_profile(id);
+    void on_upstream_reply(const asio::ip::udp::socket& socket, std::span<std::uint8_t> buffer, const DNS_Packet& incoming_packet) {
+        auto root = clients_.get_root_profile(incoming_packet.id);
         cout << "Response from root server:\n";
-        cout << packet << endl;
+        cout << incoming_packet << endl;
 
-        if (packet.has_referral()) {
+        if (incoming_packet.has_referral()) {
             cout << "on_upstream_reply: has referral is true\n";
-            auto auths = packet.authority | std::views::filter([&](auto const& x)
+            auto auths = incoming_packet.authority | std::views::filter([&](auto const& x)
             {  return x.name_ == root->question_.qname_ || x.name_ == root->question_.get_tld(); }) | std::ranges::to<std::vector>();
 
             assert(auths.size() > 0);
@@ -195,7 +183,7 @@ private:
                 map[record.rdata_] = record;
 
             std::optional<Resource_Record> referral_record;
-            for (auto const& add_record : packet.additional) {
+            for (auto const& add_record : incoming_packet.additional) {
                 if (auto it = map.find(add_record.name_); it != map.end()) {
                     referral_record = add_record;
                     break;
@@ -204,24 +192,24 @@ private:
 
             if (referral_record) {
                 std::cout << "Referral record found\n";
-                auto new_packet = packet;
+                auto new_packet = std::move(incoming_packet);
                 new_packet.id = tid();
                 new_packet.flags = 0;
 
-                clients_.link_new_id(id, new_packet.id);
+                clients_.link_new_id(incoming_packet.id, new_packet.id);
 
                 new_packet.clear();
-                new_packet.add_question(packet.questions.back());
+                new_packet.add_question(incoming_packet.questions.back());
 
                 cout << "Sending this packet to " << referral_record->rdata_ << "\n";
                 cout << new_packet << endl;
 
-                upstream_query(socket, new_packet.get_buffer(), new_packet.id, make_endpoint(referral_record->rdata_),true);
+                upstream_query(socket, new_packet.get_buffer(), make_endpoint(referral_record->rdata_));
             }
         } else {
             LOG("no referral");
             //std::cout << packet;
-            auto cname_records = packet.answers | std::views::filter([&](auto const& x) { return x.type_ == 0x05; })
+            auto cname_records = incoming_packet.answers | std::views::filter([&](auto const& x) { return x.type_ == 0x05; })
                                                 | std::ranges::to<std::vector>();
             
             std::unordered_map<std::string_view, Resource_Record> cname_map;
@@ -235,7 +223,7 @@ private:
                 target_name = target_record.name_;
             }
 
-            auto target_records = packet.answers | std::views::filter([&](Resource_Record const& x)
+            auto target_records = incoming_packet.answers | std::views::filter([&](Resource_Record const& x)
                     { return std::tie(x.name_, x.class_, x.type_) == std::tie(target_name, root->question_.qclass_, root->question_.qtype_); })
                                                 | std::ranges::to<std::vector>();
 
@@ -260,7 +248,7 @@ private:
                 response_packet.questions.push_back({ target_record.rdata_, target_record.type_, target_record.class_ });
                 response_packet.qdcount = 1;
 
-                clients_.link_new_id(id, response_packet.id);
+                clients_.link_new_id(incoming_packet.id, response_packet.id);
                 reply_socket.async_send_to(asio::buffer(response_packet.get_buffer()), root_ns_endpoint, [](const asio::error_code&, std::size_t){});
                 //send_query(id, target_record, make_endpoint(target_name)); // send query to the root nameserver with target_name as the endpoint
             }
