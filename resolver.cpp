@@ -154,9 +154,7 @@ private:
     }
 
     
-    void upstream_query(const asio::ip::udp::socket& socket,
-                        std::vector<std::uint8_t> buffer,
-                        const udp::endpoint& endpoint) {
+    void upstream_query(std::span<std::uint8_t> buffer, const ip::address& address) {
         socket->async_send_to(asio::buffer(buffer), endpoint, [](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes == 0) {
                 std::cerr << "Send error: " << ec.message() << '\n';
