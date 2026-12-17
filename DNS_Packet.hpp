@@ -4,6 +4,7 @@
 #include <vector>
 #include <iostream>
 #include <algorithm>
+#include <functional>
 #include "Question.hpp"
 #include "Resource_Record.hpp"
 
@@ -45,8 +46,7 @@ struct DNS_Packet {
         return false;
     }
 
-    enum class RecordType : uint8_t {
-        QUESTION,
+    enum class RecordType {
         ANSWER,
         AUTHORITY,
         ADDITIONAL
@@ -75,21 +75,22 @@ struct DNS_Packet {
     }
 
     void clear(uint8_t mask = 0xf) {
+        std::pair<std::reference_wrapper<std::vector<Resource_Record>>, std::reference_wrapper<std::uint16_t>> arr[] = {
+            std::make_pair(std::ref(answers), std::ref(ancount)),
+            std::make_pair(std::ref(authority), std::ref(nscount)),
+            std::make_pair(std::ref(additional), std::ref(arcount))
+        };
+
         if (mask & (1 << 3)) {
             questions.clear();
             qdcount = 0;
         }
-        if (mask & (1 << 2)) {
-            answers.clear();
-            ancount = 0;
-        }
-        if (mask & (1 << 1)) {
-            authority.clear();
-            nscount = 0;
-        }
-        if (mask & (1 << 0)) {
-            additional.clear();
-            arcount = 0;
+
+        for (int i = 2; i >= 0; i--) {
+            if (mask & (1 << i)) {
+                arr[i].first.get().clear();
+                arr[i].second.get() = 0;
+            }
         }
     }
 
