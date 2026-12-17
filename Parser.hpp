@@ -56,7 +56,6 @@ struct Parser {
                 res.rdata_ += sep + std::to_string(static_cast<std::uint8_t>(buffer[cur++]));
                 sep = ".";
             }
-            res.rdata_.pop_back();
             break;
         }
         case 0x1c: { // iPv6
