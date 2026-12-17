@@ -89,8 +89,7 @@ Answer/Authority/Additional Format
 
 class dns_resolver : public std::enable_shared_from_this<dns_resolver> {
 public:
-    dns_resolver(asio::io_context& io_context)
-        : context(io_context), socket_(context, udp::endpoint(udp::v4(), 5053))
+    dns_resolver(asio::io_context& context) : socket_(context, udp::endpoint(udp::v4(), 5053))
     {
         std::cout << "Server started!\n";
     }
@@ -292,7 +291,6 @@ private:
         return distrib(gen);
     }
 
-    asio::io_context& context;
 	asio::ip::udp::socket socket_;
     client_manager clients_;
 };
@@ -301,10 +299,11 @@ int main()
 {
   try
   {
-    asio::io_context io_context;
-    auto resolver = std::make_shared<dns_resolver>(io_context);
+    
+    asio::io_context context{};
+    auto resolver = std::make_shared<dns_resolver>(context);
     resolver->start();
-    io_context.run();
+    context.run();
   }
   catch (std::exception& e) {
     std::cerr << "Exception message: " << e.what() << std::endl;
