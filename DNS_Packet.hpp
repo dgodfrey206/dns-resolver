@@ -74,7 +74,7 @@ struct DNS_Packet {
         }
     }
 
-    void clear(uint8_t mask) {
+    void clear(uint8_t mask = 0xf) {
         if (mask & (1 << 3)) {
             questions.clear();
             qdcount = 0;
