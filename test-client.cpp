@@ -27,7 +27,7 @@ void send_packet(udp::socket& socket, udp::endpoint& endpoint) {
 	socket.async_send_to(buffer, endpoint, [&](const asio::error_code& err, std::size_t sz) {
 		if (!err && sz > 0) {
 			std::cout << "Successfully sent " << sz << " bytes\n";
-			//wait_for_response(socket);
+			wait_for_response(socket);
 		} else {
 			std::cerr << "Failed to send packet\n";
 		}
@@ -49,7 +49,36 @@ int main() {
   }
 }
 
-void handle_packet(std::span<std::uint8_t>) {}
+void handle_packet(std::span<std::uint8_t> buffer) {
+	int cur = 0;
+	cout << "ID: " << hex << (static_cast<uint16_t>(buffer[cur] << 8) | buffer[cur+1]) << endl;
+	cur += 2;
+	cout << "Flags: " << bitset<16>(static_cast<uint16_t>(buffer[cur] << 8) | buffer[cur+1]) << endl;
+	cur += 2;
+	cout << "QDCOUNT: " << (static_cast<uint16_t>(buffer[cur] << 8) | buffer[cur+1]) << endl;
+	cur += 2;
+	cout << "ANCOUNT: " << (static_cast<uint16_t>(buffer[cur] << 8) | buffer[cur+1]) << endl;
+	cur += 2;
+	cout << "NSCOUNT: " << (static_cast<uint16_t>(buffer[cur] << 8) | buffer[cur+1]) << endl;
+	cur += 2;
+	cout << "ARCOUNT: " << (static_cast<uint16_t>(buffer[cur] << 8) | buffer[cur+1]) << endl;
+	cur += 2;
+	
+	cout << "QNAME: ";
+	while (buffer[cur] != 0) {
+		int val = static_cast<int>(buffer[cur]);
+		cout << val;
+		copy(buffer.begin() + cur + 1, buffer.begin() + cur + 1 + val, ostream_iterator<char>(cout));
+		cur += val + 1;
+	}
+	cout << 0 << '\n';
+	cur++;
+	cout << "QTYPE: " << (static_cast<uint16_t>(buffer[cur]) << 8 | buffer[cur+1]) << endl;
+	cur += 2;
+	cout << "QCLASS: " << (static_cast<uint16_t>(buffer[cur]) << 8 | buffer[cur+1]) << endl;
+	cur += 2;
+
+}
 
 void wait_for_response(udp::socket& socket) {
 	auto buffer = std::make_shared<std::vector<std::uint8_t>>(4082);
@@ -61,8 +90,8 @@ void wait_for_response(udp::socket& socket) {
 		}
 
 		if (!error && bytes_read > 0) {
-			std::cout << "Got a message back!\n";
-			//handle_packet(*buffer);
+			std::cout << "Got " << bytes_read << " bytes back!\n";
+			handle_packet(*buffer);
 		} else {
 			std::cerr << error.message() << '\n';
 		}
