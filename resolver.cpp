@@ -93,23 +93,30 @@ public:
         : context(io_context), socket_(context)
     {
         std::cout << "Server started!\n";
+        udp::endpoint local_endpoint(udp::v6(), 5053);
+
+        socket_.open(local_endpoint.protocol());
+        socket_.set_option(asio::ip::v6_only{false});
+        socket_.bind(local_endpoint);
         start_receive();
     }
 
 private:
     void start_receive() {
+        
         auto buffer = std::make_shared<std::vector<std::uint8_t>>(4096);
-        auto remote_endpoint = std::make_shared<asio::ip::udp::endpoint>();
-
+        auto remote_endpoint = asio::ip::udp::endpoint();
+        
         socket_.async_receive_from(
-            asio::buffer(*buffer), *remote_endpoint,
-            [this, =](const asio::error_code& error, size_t bytes_read) {
+            asio::buffer(*buffer), remote_endpoint,
+            [=, this](const asio::error_code& error, size_t bytes_read) {
+                cout << "Hello?" <<endl;
                 if (socket_.is_open()) {
                     start_receive();
                 }
-
+                
                 if (!error && bytes_read > 0) {
-                    handle_packet(*buffer, bytes_read, *remote_endpoint);
+                    handle_packet(*buffer, bytes_read, remote_endpoint);
                 } else {
                     std::cerr << "Receive error: " << error.message() << "\n";
                 }
@@ -144,18 +151,15 @@ private:
             std::cout << "Sending this packet to root server: \n";
             std::cout << temp << endl;
 
-            auto resolver_socket = std::make_shared<asio::ip::udp::socket>(context);
-            auto temp_buffer = temp.get_buffer();
-            resolver_socket->open(udp::v4());
-            upstream_query(resolver_socket, temp_buffer, root_ns_endpoint);
+            upstream_query(temp.get_buffer(), root_ns_endpoint);
         } else {
-            on_upstream_reply(socket, buffer, packet);
+            on_upstream_reply(socket_, buffer, packet);
         }
     }
 
     
-    void upstream_query(std::span<std::uint8_t> buffer, const ip::address& address) {
-        socket->async_send_to(asio::buffer(buffer), endpoint, [](const asio::error_code& ec, std::size_t bytes) {
+    void upstream_query(std::span<const std::uint8_t> buffer, const udp::endpoint& endpoint) {
+        socket_.async_send_to(asio::buffer(buffer), endpoint, [](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes == 0) {
                 std::cerr << "Send error: " << ec.message() << '\n';
             }
@@ -166,8 +170,6 @@ private:
 
     void on_upstream_reply(const asio::ip::udp::socket& socket, std::span<std::uint8_t> buffer, const DNS_Packet& incoming_packet) {
         auto root = clients_.get_root_profile(incoming_packet.id);
-        cout << "Response from root server:\n";
-        cout << incoming_packet << endl;
 
         if (incoming_packet.has_referral()) {
             cout << "on_upstream_reply: has referral is true\n";
@@ -182,7 +184,7 @@ private:
 
             std::optional<Resource_Record> referral_record;
             for (auto const& add_record : incoming_packet.additional) {
-                if (auto it = map.find(add_record.name_); it != map.end()) {
+                if (auto it = map.find(add_record.name_); it != map.end() && add_record.type_ == 0x1) {
                     referral_record = add_record;
                     break;
                 }
@@ -202,10 +204,10 @@ private:
                 cout << "Sending this packet to " << referral_record->rdata_ << "\n";
                 cout << new_packet << endl;
 
-                upstream_query(socket, new_packet.get_buffer(), make_endpoint(referral_record->rdata_));
+                upstream_query(new_packet.get_buffer(), make_endpoint(referral_record->rdata_));
             }
         } else {
-            LOG("no referral");
+            LOG("no referral. it could be the answer");
             //std::cout << packet;
             auto cname_records = incoming_packet.answers | std::views::filter([&](auto const& x) { return x.type_ == 0x05; })
                                                 | std::ranges::to<std::vector>();
