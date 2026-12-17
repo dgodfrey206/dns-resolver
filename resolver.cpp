@@ -87,36 +87,33 @@ Answer/Authority/Additional Format
 
 */
 
-class dns_resolver {
+class dns_resolver : public std::enable_shared_from_this<dns_resolver> {
 public:
-    dns_resolver(asio::io_context& io_context, uint16_t port)
-        : context(io_context), socket_(context)
+    dns_resolver(asio::io_context& io_context)
+        : context(io_context), socket_(context, udp::endpoint(udp::v4(), 5053))
     {
         std::cout << "Server started!\n";
-        udp::endpoint local_endpoint(udp::v6(), 5053);
-
-        socket_.open(local_endpoint.protocol());
-        socket_.set_option(asio::ip::v6_only{false});
-        socket_.bind(local_endpoint);
-        start_receive();
     }
 
+    void start() {
+        start_receive();
+    }
 private:
+
     void start_receive() {
         
         auto buffer = std::make_shared<std::vector<std::uint8_t>>(4096);
-        auto remote_endpoint = asio::ip::udp::endpoint();
+        auto remote_endpoint = std::make_shared<asio::ip::udp::endpoint>();
         
         socket_.async_receive_from(
-            asio::buffer(*buffer), remote_endpoint,
-            [=, this](const asio::error_code& error, size_t bytes_read) {
-                cout << "Hello?" <<endl;
-                if (socket_.is_open()) {
-                    start_receive();
+            asio::buffer(*buffer), *remote_endpoint,
+            [=, self=shared_from_this()](const asio::error_code& error, size_t bytes_read) {
+                if (self->socket_.is_open()) {
+                    self->start_receive();
                 }
                 
                 if (!error && bytes_read > 0) {
-                    handle_packet(*buffer, bytes_read, remote_endpoint);
+                    self->handle_packet(*buffer, bytes_read, *remote_endpoint);
                 } else {
                     std::cerr << "Receive error: " << error.message() << "\n";
                 }
@@ -127,7 +124,7 @@ private:
         std::cout << "Received " << length << " bytes from " << client_endpoint << "\n";
 
         DNS_Packet packet = Parser::parse_dns(buffer);
-        cout << packet << endl;
+        //cout << packet << endl;
 
         // QR=0 (query)
         if ((packet.flags & 0x8000) == 0) {
@@ -148,18 +145,22 @@ private:
             temp.authority.clear();
             temp.additional.clear();
 
-            std::cout << "Sending this packet to root server: \n";
-            std::cout << temp << endl;
+            auto outgoing_buffer = std::make_shared<std::vector<std::uint8_t>>(temp.get_buffer());
 
-            upstream_query(temp.get_buffer(), root_ns_endpoint);
+            //std::cout << "Sending this packet to root server: \n";
+            //std::cout << temp << endl;
+            upstream_query(*outgoing_buffer, root_ns_endpoint);
         } else {
             on_upstream_reply(socket_, buffer, packet);
         }
     }
 
     
-    void upstream_query(std::span<const std::uint8_t> buffer, const udp::endpoint& endpoint) {
-        socket_.async_send_to(asio::buffer(buffer), endpoint, [](const asio::error_code& ec, std::size_t bytes) {
+    void upstream_query(const std::vector<std::uint8_t>& buffer, const udp::endpoint& endpoint) {
+        std::cout<<"send_to"<<endl;
+        assert(socket_.is_open());
+        assert(!buffer.empty());
+        socket_.async_send_to(asio::buffer(buffer), endpoint, [self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes == 0) {
                 std::cerr << "Send error: " << ec.message() << '\n';
             }
@@ -167,6 +168,8 @@ private:
 
          start_receive();
     }
+
+    
 
     void on_upstream_reply(const asio::ip::udp::socket& socket, std::span<std::uint8_t> buffer, const DNS_Packet& incoming_packet) {
         auto root = clients_.get_root_profile(incoming_packet.id);
@@ -208,8 +211,35 @@ private:
             }
         } else {
             LOG("no referral. it could be the answer");
+
+            if (incoming_packet.ancount > 0) {
+                Resource_Record ans;
+                bool found = false;
+                for (auto const& x : incoming_packet.answers) {
+                    if (x.type_ == 0x01) {
+                        ans = x;
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) {
+                    auto outgoing_packet = incoming_packet;
+                    outgoing_packet.clear(0x7); // clear Answer, Additional, Authority
+                    outgoing_packet.add_record(ans, DNS_Packet::RecordType::ANSWER);
+
+                    cout << outgoing_packet << endl;
+                    
+                    socket_.async_send_to(asio::buffer(outgoing_packet.get_buffer()), root->endpoint_, [](const asio::error_code& ec, std::size_t bytes) {
+                        if (ec || bytes <= 0) {
+                            cout << ec.message() << endl;
+                        }
+                    });
+                } else {
+                    std::cerr << "There's a problem\n";
+                }
+            }
             //std::cout << packet;
-            auto cname_records = incoming_packet.answers | std::views::filter([&](auto const& x) { return x.type_ == 0x05; })
+            /*auto cname_records = incoming_packet.answers | std::views::filter([&](auto const& x) { return x.type_ == 0x05; })
                                                 | std::ranges::to<std::vector>();
             
             std::unordered_map<std::string_view, Resource_Record> cname_map;
@@ -251,7 +281,7 @@ private:
                 clients_.link_new_id(incoming_packet.id, response_packet.id);
                 reply_socket.async_send_to(asio::buffer(response_packet.get_buffer()), root_ns_endpoint, [](const asio::error_code&, std::size_t){});
                 //send_query(id, target_record, make_endpoint(target_name)); // send query to the root nameserver with target_name as the endpoint
-            }
+            }*/
         }
     }
 
@@ -272,7 +302,8 @@ int main()
   try
   {
     asio::io_context io_context;
-    dns_resolver dns(io_context, 8080);
+    auto resolver = std::make_shared<dns_resolver>(io_context);
+    resolver->start();
     io_context.run();
   }
   catch (std::exception& e) {

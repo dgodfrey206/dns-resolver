@@ -45,7 +45,8 @@ struct DNS_Packet {
         return false;
     }
 
-    enum class RecordType {
+    enum class RecordType : uint8_t {
+        QUESTION,
         ANSWER,
         AUTHORITY,
         ADDITIONAL
@@ -73,12 +74,23 @@ struct DNS_Packet {
         }
     }
 
-    void clear() {
-        qdcount = ancount = nscount = arcount = 0;
-        questions.clear();
-        answers.clear();
-        authority.clear();
-        additional.clear();
+    void clear(uint8_t mask) {
+        if (mask & (1 << 3)) {
+            questions.clear();
+            qdcount = 0;
+        }
+        if (mask & (1 << 2)) {
+            answers.clear();
+            ancount = 0;
+        }
+        if (mask & (1 << 1)) {
+            authority.clear();
+            nscount = 0;
+        }
+        if (mask & (1 << 0)) {
+            additional.clear();
+            arcount = 0;
+        }
     }
 
     friend std::ostream& operator<<(std::ostream& os, DNS_Packet const& packet) {
