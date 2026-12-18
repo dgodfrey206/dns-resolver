@@ -103,6 +103,7 @@ struct DNS_Packet {
             os << "Start Questions:\n";
             for (auto const& q : packet.questions) {
                 q.print(buffer, os);
+                os << '\n';
             }
         } else os << "No Question Section\n";
         if (packet.ancount) {
