@@ -156,9 +156,6 @@ private:
 
     
     void upstream_query(const std::vector<std::uint8_t>& buffer, const udp::endpoint& endpoint) {
-        std::cout<<"send_to"<<endl;
-        assert(socket_.is_open());
-        assert(!buffer.empty());
         socket_.async_send_to(asio::buffer(buffer), endpoint, [self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes == 0) {
                 std::cerr << "Send error: " << ec.message() << '\n';
@@ -167,8 +164,6 @@ private:
 
          start_receive();
     }
-
-    
 
     void on_upstream_reply(const asio::ip::udp::socket& socket, std::span<std::uint8_t> buffer, const DNS_Packet& incoming_packet) {
         auto root = clients_.get_root_profile(incoming_packet.id);
@@ -186,14 +181,14 @@ private:
             std::map<std::vector<std::uint8_t>, Resource_Record> map;
             for (auto const& record : auths) {
                 std::vector<std::uint8_t> data;
-                unpack_labeled_string(buffer, record.rdata_, 0, std::back_inserter(data), true);
+                unpack_labeled_string(buffer, record.rdata_, 0, std::back_inserter(data), false);
                 map[data] = record;
             }
 
             std::optional<Resource_Record> referral_record;
             for (auto const& add_record : incoming_packet.additional) {
                 std::vector<std::uint8_t> data;
-                unpack_labeled_string(buffer, add_record.name_, 0, std::back_inserter(data), true);
+                unpack_labeled_string(buffer, add_record.name_, 0, std::back_inserter(data), false);
 
                 if (auto it = map.find(data); it != map.end() && add_record.type_ == 0x1) {
                     referral_record = add_record;
@@ -203,6 +198,7 @@ private:
 
             if (referral_record) {
                 std::cout << "Referral record found\n";
+                auto query = incoming_packet.questions.back();
                 auto new_packet = std::move(incoming_packet);
                 new_packet.id = tid();
                 new_packet.flags = 0;
@@ -210,7 +206,7 @@ private:
                 clients_.link_new_id(incoming_packet.id, new_packet.id);
 
                 new_packet.clear();
-                new_packet.add_question(incoming_packet.questions.back());
+                new_packet.add_question(query);
 
                 cout << "Sending this packet to " << Parser::get_readable_ipv4(referral_record->rdata_) << "\n";
                 cout << new_packet << endl;
