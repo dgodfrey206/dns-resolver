@@ -15,21 +15,30 @@ inline asio::ip::udp::endpoint make_endpoint(asio::ip::address address) {
 
 inline asio::ip::udp::endpoint root_ns_endpoint = make_endpoint(asio::ip::address_v4::from_string(ROOT_NS_IP.data()));
 
-inline void print_labeled_string(std::span<const std::uint8_t> buffer, std::span<const std::uint8_t> data, std::size_t index, std::ostream& os) {
+template<class Iterator>
+inline void unpack_labeled_string(std::span<const std::uint8_t> buffer, std::span<const std::uint8_t> data, std::size_t index, Iterator it, bool as_raw_bytes) {
     int prev = -1;
     while (data[index] != 0) {
         if ((data[index] & 0xc0) == 0xc0) {
-            print_labeled_string(buffer, buffer, static_cast<uint16_t>(data[index] & ~0xc0) << 8 | data[index + 1], os);
-            break;
+            return unpack_labeled_string(buffer, buffer, static_cast<uint16_t>(data[index] & ~0xc0) << 8 | data[index + 1], it, as_raw_bytes);
         } else {
-            char label[6] = {};
-            std::to_chars(label, label + 6, data[index]);
-            os << label;
-            std::copy(data.begin() + index + 1, data.begin() + index + 1 + data[index], std::ostreambuf_iterator<char>(os));
+            if (as_raw_bytes) {
+                *it++ = data[index];
+            } else {
+                char label[6] = {};
+                std::to_chars(label, label + 6, data[index]);
+                for (char* cur = label; *cur; cur++)
+                    *it++ = *cur;
+            }
+            std::copy(data.begin() + index + 1, data.begin() + index + 1 + data[index], it);
             index += data[index] + 1;
-        }
+        }            
     }
-    os << 0;
+    *it++ = 0;
+}
+
+inline void print_labeled_string(std::span<const std::uint8_t> buffer, std::span<const std::uint8_t> data, std::size_t index, std::ostream& os) {
+    unpack_labeled_string(buffer, data, index, std::ostreambuf_iterator<char>(os), false);
 }
 
 #endif
