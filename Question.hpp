@@ -9,16 +9,19 @@
 struct Question {
     std::vector<std::uint8_t> qname_;
     uint16_t qtype_, qclass_;
+    std::span<std::uint8_t> tld_;
 
-    auto get_tld() const& {
-        std::span<const std::uint8_t> name = qname_, tmp = qname_;
+    auto get_tld() & {
+        if (!tld_.empty())
+            return tld_;
+        std::span<std::uint8_t> tmp = qname_;
         int val = 0;
         while (tmp.front() != 0) {
             val = tmp.front();
-            name = tmp.subspan(0, val + 2); // val + 2 is the count. Counting from the index 0 a substring of length val+2 is desired
+            tld_ = tmp.subspan(0, val + 2); // val + 2 is the count. Counting from the index 0 a substring of length val+2 is desired
             tmp = tmp.subspan(val + 1);
         }
-        return name;
+        return tld_;
     }
 
     void print(std::span<std::uint8_t> buffer, std::ostream& os) const {

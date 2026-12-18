@@ -77,6 +77,10 @@ struct Parser {
         packet.nscount = consume_uint16_t();
         packet.arcount = consume_uint16_t();
 
+        /*
+        if (packet.qdcount > 0) {
+            error
+        }*/
         for (auto i = 0; i < packet.qdcount; i++) {
             packet.questions.emplace_back();
             cur = Parser::read_name(HEADER_BLOCK_SIZE, buffer, packet.questions.back().qname_);
