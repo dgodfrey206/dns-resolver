@@ -26,8 +26,7 @@ struct Parser {
                 if (prev == -1) prev = pos;
                 pos = (static_cast<uint16_t>(buf[pos] & ~0xc0) << 8) | buf[pos + 1];
             } else {
-                name.push_back(buf[pos]);
-                name.insert(name.end(), buf.begin() + pos + 1, buf.begin() + pos + 1 + buf[pos]);
+                name.insert(name.end(), buf.begin() + pos, buf.begin() + pos + 1 + buf[pos]);
                 pos += buf[pos] + 1;
             }
         }
@@ -35,6 +34,16 @@ struct Parser {
         if (prev != -1)
             return prev + 2;
         return pos + 1;
+    }
+
+    static string get_readable_ipv4(std::span<std::uint8_t> ip) {
+        const char* sep = "";
+        string res;
+        for (int i = 0; i < ip.size(); i++) {
+            res += sep + std::to_string(static_cast<std::uint8_t>(ip[i]));
+            sep = ".";
+        }
+        return res;
     }
 
     static Resource_Record make_resource_record(std::span<std::uint8_t> buffer, int& cur) {
@@ -45,7 +54,10 @@ struct Parser {
         res.ttl_ = consume_double_octet(buffer, cur);
         res.ttl_ = (res.ttl_ << 16) | consume_double_octet(buffer, cur);
         res.rdlength_ = consume_double_octet(buffer, cur);
-        switch (res.type_) {
+        for (int i = 0; i < res.rdlength_; i++) {
+            res.rdata_.push_back(buffer[cur++]);
+        }
+        /*switch (res.type_) {
         case 0x2:
         case 0x5:
             cur = read_name(cur, buffer, res.rdata_);
@@ -73,7 +85,7 @@ struct Parser {
         default:
             cur += res.rdlength_;
             break;
-        }
+        }*/
 
         return res;
     }
@@ -132,14 +144,29 @@ inline std::ostream& operator<<(std::ostream& os, Resource_Record const& rr) {
                 << string(5, ' ') << "RDATA: ";
 
     switch (rr.type_) {
-    case 0x2:
-    case 0x5:
-        Parser::print_label_formatted_name(rr.rdata_, os);
-        break;
-    case 0x1:
-    case 0x1c:
-        os << rr.rdata_;
-        break;
+        case 0x2:
+        case 0x5:
+            Parser::print_label_formatted_name(rr.rdata_, os);
+            break;
+        case 0x1: {
+            const char* sep = "";
+            for (int i = 0; i < rr.rdlength_; i++) {
+                os << sep  << std::to_string(static_cast<std::uint8_t>(rr.rdata_[i]));
+                sep = ".";
+            }
+            break;
+        }
+        case 0x1c: { // iPv6
+            const char* sep = "";
+            for (int i = 0; i < rr.rdlength_; i += 2) {
+                char temp[5] = {};
+                std::uint16_t value = static_cast<std::uint16_t>(rr.rdata_[i]) << 8 | rr.rdata_[i+1];
+                std::to_chars(temp, temp + 5, value, 16);
+                os << sep << temp;
+                sep = ":";
+            }
+            break;
+        }
     }
 
     return os;

@@ -5,11 +5,11 @@
 #include "Question.hpp"
 
 struct Resource_Record {
-    std::string name_;
+    std::vector<std::uint8_t> name_;
     std::uint16_t type_, class_;
     unsigned int ttl_;
     std::uint16_t rdlength_;
-    std::string rdata_;
+    std::vector<std::uint8_t> rdata_;
 
     bool operator==(Question const& question) const {
         return std::tie(name_, type_, class_) == std::tie(question.qname_, question.qtype_, question.qclass_);

@@ -5,16 +5,16 @@
 #include <tuple>
 
 struct Question {
-    std::string qname_;
+    std::vector<std::uint8_t> qname_;
     uint16_t qtype_, qclass_;
 
-    std::string_view get_tld() const {
-        std::string_view name, tmp = qname_;
+    auto get_tld() const& {
+        std::span<const std::uint8_t> name = qname_, tmp = qname_;
         int val = 0;
         while (tmp.front() != 0) {
             val = tmp.front();
-            name = tmp.substr(0, val + 2); // val + 2 is the count. Counting from the index 0 a substring of length val+2 is desired
-            tmp.remove_prefix(val + 1);
+            name = tmp.subspan(0, val + 2); // val + 2 is the count. Counting from the index 0 a substring of length val+2 is desired
+            tmp.subspan(val + 1);
         }
         return name;
     }

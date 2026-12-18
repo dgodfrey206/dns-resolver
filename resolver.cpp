@@ -176,11 +176,11 @@ private:
         if (incoming_packet.has_referral()) {
             cout << "on_upstream_reply: has referral is true\n";
             auto auths = incoming_packet.authority | std::views::filter([&](auto const& x)
-            {  return x.name_ == root->question_.qname_ || x.name_ == root->question_.get_tld(); }) | std::ranges::to<std::vector>();
+            {  return std::ranges::equal(x.name_, root->question_.qname_) || std::ranges::equal(x.name_, root->question_.get_tld()); }) | std::ranges::to<std::vector>();
 
             assert(auths.size() > 0);
 
-            std::unordered_map<std::string_view, Resource_Record> map;
+            std::map<std::vector<std::uint8_t>, Resource_Record> map;
             for (auto const& record : auths)
                 map[record.rdata_] = record;
 
@@ -203,7 +203,7 @@ private:
                 new_packet.clear();
                 new_packet.add_question(incoming_packet.questions.back());
 
-                cout << "Sending this packet to " << referral_record->rdata_ << "\n";
+                cout << "Sending this packet to " << Parser::get_readable_ipv4(referral_record->rdata_) << "\n";
                 cout << new_packet << endl;
 
                 upstream_query(new_packet.get_buffer(), make_endpoint(referral_record->rdata_));
@@ -227,6 +227,8 @@ private:
                     outgoing_packet.add_record(ans, DNS_Packet::RecordType::ANSWER);
 
                     cout << outgoing_packet << endl;
+
+                    cout << "The IP address is: " << Parser::get_readable_ipv4(ans.rdata_) << endl;
                     
                     socket_.async_send_to(asio::buffer(outgoing_packet.get_buffer()), root->endpoint_, [](const asio::error_code& ec, std::size_t bytes) {
                         if (ec || bytes <= 0) {

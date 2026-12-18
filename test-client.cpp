@@ -78,6 +78,37 @@ void handle_packet(std::span<std::uint8_t> buffer) {
 	cout << "QCLASS: " << (static_cast<uint16_t>(buffer[cur]) << 8 | buffer[cur+1]) << endl;
 	cur += 2;
 
+	cout << "ANSWER\n";
+	cout << "----------\n";
+	cout << "NAME: ";
+	while (buffer[cur] != 0) {
+		int val = static_cast<int>(buffer[cur]);
+		cout << val;
+		copy(buffer.begin() + cur + 1, buffer.begin() + cur + 1 + val, ostream_iterator<char>(cout));
+		cur += val + 1;
+	}
+	cout << 0 << '\n';
+	cur++;
+	cout << "TYPE: " << (static_cast<uint16_t>(buffer[cur]) << 8 | buffer[cur+1]) << endl;
+	cur += 2;
+	cout << "CLASS: " << (static_cast<uint16_t>(buffer[cur]) << 8 | buffer[cur+1]) << endl;
+	cur += 2;
+	unsigned int ttl = ((static_cast<uint16_t>(buffer[cur]) << 8 | (buffer[cur+1])));
+	cur += 2;
+	ttl = (ttl << 16) | (static_cast<uint16_t>(buffer[cur]) << 8 | buffer[cur+1]);
+	cur += 2;
+	cout << "TTL: " << dec << ttl << endl;
+	uint16_t length = (static_cast<uint16_t>(buffer[cur]) << 8 | buffer[cur+1]);
+	cout << "RDLENGTH: " << length << endl;
+	cur += 2;
+	cout << "RDATA: ";
+	const char* sep = "";
+	string str;
+	for (int i = 0; i < length; i++) {
+		str += sep + std::to_string(static_cast<std::uint8_t>(buffer[cur++]));
+		sep = ".";
+	}
+	cout << str << endl;
 }
 
 void wait_for_response(udp::socket& socket) {
