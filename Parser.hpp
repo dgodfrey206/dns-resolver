@@ -45,24 +45,6 @@ struct Parser {
         return res;
     }
 
-    template<class View>
-    static void print_label_formatted_name(std::span<std::uint8_t> buffer, View view, std::ostream& os) {
-        int pos = 0, prev = -1;
-        while (view[pos] != 0) {
-            if ((view[pos] & 0xc0) == 0xc0) {
-                if (prev == -1) prev = pos;
-                pos = (static_cast<uint16_t>(view[pos] & ~0xc0) << 8) | view[pos + 1];
-            } else {
-                char label[6] = {};
-                std::to_chars(label, label + 6, view[pos]);
-                os << label;
-                std::copy(view.begin() + pos + 1, view.begin() + pos + 1 + view[pos], ostreambuf_iterator<char>(os));
-                pos += view[pos] + 1;
-            }
-        }
-        os << 0;
-    }
-
     static DNS_Packet parse_dns(std::span<std::uint8_t> buffer) {
         DNS_Packet packet{};
         packet.id = static_cast<uint16_t>(buffer[0]) << 8 | buffer[1]; // the first and second byte make up the trans id
