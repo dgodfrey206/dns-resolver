@@ -3,6 +3,8 @@
 
 #include <string>
 #include <tuple>
+#include <string>
+#include "Utility.hpp"
 
 struct Question {
     std::vector<std::uint8_t> qname_;
@@ -14,9 +16,17 @@ struct Question {
         while (tmp.front() != 0) {
             val = tmp.front();
             name = tmp.subspan(0, val + 2); // val + 2 is the count. Counting from the index 0 a substring of length val+2 is desired
-            tmp.subspan(val + 1);
+            tmp = tmp.subspan(val + 1);
         }
         return name;
+    }
+
+    void print(std::span<std::uint8_t> buffer, std::ostream& os) const {
+        os << std::string(5, ' ') << "QNAME: ";
+        print_labeled_string(buffer, qname_, 0, os);
+        os << '\n';
+        os << std::string(5, ' ') << "QTYPE: " << qtype_ << '\n';
+        os << std::string(5, ' ') << "QCLASS: " << qclass_;
     }
 
     friend bool operator==(const Question& q1, const Question& q2) {

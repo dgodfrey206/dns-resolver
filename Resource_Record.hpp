@@ -3,6 +3,7 @@
 
 #include <string>
 #include "Question.hpp"
+#include "Utility.hpp"
 
 struct Resource_Record {
     std::vector<std::uint8_t> name_;
@@ -11,9 +12,8 @@ struct Resource_Record {
     std::uint16_t rdlength_;
     std::vector<std::uint8_t> rdata_;
 
-    bool operator==(Question const& question) const {
-        return std::tie(name_, type_, class_) == std::tie(question.qname_, question.qtype_, question.qclass_);
-    }
+    static Resource_Record make_resource_record(std::span<std::uint8_t> buffer, int& cur);
+    void print(std::span<std::uint8_t> buffer, std::ostream& os) const;
 };
 
 #endif

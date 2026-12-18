@@ -5,11 +5,9 @@
 #include <iostream>
 #include <algorithm>
 #include <functional>
+#include <bitset>
 #include "Question.hpp"
 #include "Resource_Record.hpp"
-
-inline std::ostream& operator<<(std::ostream& os, const Resource_Record& q);
-inline std::ostream& operator<<(std::ostream& os, const Question& q);
 
 struct DNS_Packet {
     auto get_buffer() const {
@@ -100,28 +98,32 @@ struct DNS_Packet {
            << "\nANCOUNT: " << std::dec << packet.ancount
            << "\nNSCOUNT: " << std::dec << packet.nscount
            << "\nARCOUNT: " << std::dec << packet.arcount << '\n';
+        auto buffer = packet.get_buffer();
         if (packet.qdcount) {
             os << "Start Questions:\n";
             for (auto const& q : packet.questions) {
-                os << q << '\n';
+                q.print(buffer, os);
             }
         } else os << "No Question Section\n";
         if (packet.ancount) {
             os << "Start Answers:\n";
             for (auto const& s : packet.answers) {
-                os << s << '\n';
+                s.print(buffer, os);
+                os << '\n';
             }
         } else os << "No Answer Section\n";
         if (packet.nscount) {
             os << "Start Authority:\n";
             for (auto const& s : packet.authority) {
-                os << s << '\n';
+                s.print(buffer, os);
+                os << '\n';
             }
         } else os << "No Authority Section\n";
         if (packet.arcount) {
             os << "Start Additional:\n";
             for (auto const& s : packet.additional) {
-                os << s << '\n';
+                s.print(buffer, os);
+                os << '\n';
             }
         } else os << "No Additional Section";
         return os;

@@ -172,6 +172,7 @@ private:
 
     void on_upstream_reply(const asio::ip::udp::socket& socket, std::span<std::uint8_t> buffer, const DNS_Packet& incoming_packet) {
         auto root = clients_.get_root_profile(incoming_packet.id);
+        cout << "Response:\n" << incoming_packet << endl;
 
         if (incoming_packet.has_referral()) {
             cout << "on_upstream_reply: has referral is true\n";
@@ -206,7 +207,16 @@ private:
                 cout << "Sending this packet to " << Parser::get_readable_ipv4(referral_record->rdata_) << "\n";
                 cout << new_packet << endl;
 
-                upstream_query(new_packet.get_buffer(), make_endpoint(referral_record->rdata_));
+                auto data = referral_record->rdata_;
+                if (data.size() == 4) {
+                    std::array<std::uint8_t, 4> address;
+                    std::copy(data.begin(), data.end(), address.begin());
+                    upstream_query(new_packet.get_buffer(), make_endpoint(asio::ip::address_v4(address)));
+                } else {
+                    std::array<std::uint8_t, 16> address;
+                    std::copy(data.begin(), data.end(), address.begin());
+                    upstream_query(new_packet.get_buffer(), make_endpoint(asio::ip::address_v6(address)));
+                }
             }
         } else {
             LOG("no referral. it could be the answer");
