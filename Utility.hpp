@@ -16,30 +16,33 @@ inline asio::ip::udp::endpoint make_endpoint(asio::ip::address address) {
 inline asio::ip::udp::endpoint root_ns_endpoint = make_endpoint(asio::ip::address_v4::from_string(ROOT_NS_IP.data()));
 
 template<class Iterator>
-inline void unpack_labeled_string(std::span<const std::uint8_t> buffer, std::span<const std::uint8_t> data, std::size_t index, Iterator it, bool as_text = false) {
+inline std::size_t unpack_labeled_string(std::span<const std::uint8_t> buffer, std::span<const std::uint8_t> data, std::size_t index, Iterator it, bool as_text = false) {
     auto ptr = &data;
-    int pos = -1;
+    int prev = -1;
     while ((*ptr)[index] != 0) {
-        if (((*ptr)[index] & 0xc0) == 0xc0) {
+        uint8_t value = (*ptr)[index];
+        if ((value & 0xc0) == 0xc0) {
             ptr = &buffer;
-            if (pos == -1) pos = static_cast<uint16_t>(data[index] & ~0xc0) << 8 | data[index + 1];
+            if (prev == -1) prev = index;
+            index = static_cast<uint16_t>(value & ~0xc0) << 8 | (*ptr)[index + 1];
         } else {
             if (as_text) {
                 char label[6] = {};
-                std::to_chars(label, label + 6, (*ptr)[index]);
+                std::to_chars(label, label + 6, value);
                 for (char* cur = label; *cur; cur++)
                     *it++ = *cur;
             } else {
-                *it++ = (*ptr)[index];
+                *it++ = value;
             }
-            std::copy(ptr->begin() + index + 1, ptr->begin() + index + 1 + (*ptr)[index], it);
-            index += (*ptr)[index] + 1;
+            std::copy(ptr->begin() + index + 1, ptr->begin() + index + 1 + value, it);
+            index += value + 1;
         }
     }
-    if (as_text)
-        *it++ = '0';
-    else
-        *it++ = 0;
+    if (as_text) *it++ = '0';
+    else         *it++ = 0;
+    if (prev != -1)
+        return prev + 2;
+    return index + 1;
 }
 
 inline void print_labeled_string(std::span<const std::uint8_t> buffer, std::span<const std::uint8_t> data, std::size_t index, std::ostream& os) {
