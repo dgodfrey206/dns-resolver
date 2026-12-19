@@ -3,12 +3,13 @@
 #include <string>
 #include <ctime>
 #include <iomanip>
-#include <bits/stdc++.h>
+#include <ranges>
+#include <map>
+#include <random>
 #include "Parser.hpp"
 #include "Resource_Record.hpp"
 #include "Question.hpp"
 #include "DNS_Packet.hpp"
-using namespace std;
 using asio::ip::tcp;
 using asio::ip::udp;
 
@@ -142,11 +143,11 @@ private:
             // fetch from cache, don't send to root server
             auto entry = std::make_pair(packet.questions.back().qname_, packet.questions.back().qtype_);
             if (cache_.find(entry) != cache_.end()) {
-                cout << "Found entry in the cache!\n";
+                std::cout << "Found entry in the cache!\n";
                 auto payload = std::make_shared<std::vector<std::uint8_t>>(cache_[entry]);
                 socket_.async_send_to(asio::buffer(*payload), client_endpoint, [payload, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
                     if (ec || bytes <= 0) {
-                        cout << ec.message() << endl;
+                        std::cout << ec.message() << std::endl;
                     }
                 });
                 return;
@@ -167,7 +168,7 @@ private:
             temp.additional.clear();
 
             std::cout << "Sending this packet to root server: \n";
-            std::cout << temp << endl;
+            std::cout << temp << std::endl;
             upstream_query(std::make_shared<std::vector<std::uint8_t>>(temp.get_buffer()), root_ns_endpoint);
         } else {
             on_upstream_reply(socket_, buffer, packet);
@@ -190,13 +191,13 @@ private:
         uint16_t flags = incoming_packet.flags;
 
         if (query_.find(incoming_packet.id) == query_.end()) {
-            cout << "Packet ID not recognized. Ignoring...\n";
+            std::cout << "Packet ID not recognized. Ignoring...\n";
             return;
         }
-        cout << "Response:\n" << incoming_packet << endl;
+        std::cout << "Response:\n" << incoming_packet << std::endl;
 
         if (incoming_packet.has_referral()) {
-            cout << "on_upstream_reply: has referral is true\n";
+            std::cout << "on_upstream_reply: has referral is true\n";
             auto auths = incoming_packet.authority | std::views::filter([&](auto const& x)
             {  return std::ranges::equal(x.name_, root->question_.qname_) || std::ranges::equal(x.name_, root->question_.get_tld()); }) | std::ranges::to<std::vector>();
 
@@ -227,8 +228,8 @@ private:
                 new_packet.clear();
                 new_packet.add_question(query);
 
-                cout << "Sending this packet to " << Parser::get_readable_ip_address(referral_record->rdata_) << "\n";
-                cout << new_packet << endl;
+                std::cout << "Sending this packet to " << Parser::get_readable_ip_address(referral_record->rdata_) << "\n";
+                std::cout << new_packet << std::endl;
 
                 auto data = referral_record->rdata_;
                 auto payload = std::make_shared<std::vector<std::uint8_t>>(new_packet.get_buffer());
@@ -285,20 +286,20 @@ private:
                     }
                     if (found) {
                         outgoing_packet.add_record(ans, DNS_Packet::RecordType::ANSWER);
-                        cout << outgoing_packet << endl;
-                        cout << "The IP address is: " << Parser::get_readable_ip_address(ans.rdata_) << endl;
+                        std::cout << outgoing_packet << std::endl;
+                        std::cout << "The IP address is: " << Parser::get_readable_ip_address(ans.rdata_) << std::endl;
                     } else {
                         std::cerr << "There's a problem\n";
                     }
                 }
             }
 
-            cout << "Outgoing packet:\n" << outgoing_packet << endl;
+            std::cout << "Outgoing packet:\n" << outgoing_packet << std::endl;
             auto payload = std::make_shared<std::vector<std::uint8_t>>(outgoing_packet.get_buffer());
             cache_[std::make_pair(root->question_.qname_, root->question_.qtype_)] = *payload;
             socket_.async_send_to(asio::buffer(*payload), root->endpoint_, [payload, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
                 if (ec || bytes <= 0) {
-                    cout << ec.message() << endl;
+                    std::cout << ec.message() << std::endl;
                 }
             });
         }

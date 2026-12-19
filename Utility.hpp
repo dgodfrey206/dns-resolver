@@ -4,7 +4,7 @@
 #include <asio.hpp>
 #include <string>
 
-#define LOG(x) std::cout << __PRETTY_FUNCTION__ << ": " << x << endl
+#define LOG(x) std::cout << __PRETTY_FUNCTION__ << ": " << x << std::endl
 
 inline constexpr auto HEADER_BLOCK_SIZE = 12;
 inline constexpr auto DNS_PORT = 53;

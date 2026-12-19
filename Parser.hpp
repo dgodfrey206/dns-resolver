@@ -5,10 +5,10 @@
 #include <span>
 #include <iostream>
 #include <algorithm>
+#include <string>
 #include "DNS_Packet.hpp"
 #include "Utility.hpp"
 #include "Resource_Record.hpp"
-using namespace std;
 
 struct Parser {
     static uint16_t consume_double_octet(std::span<uint8_t> buffer, int& cur) {
@@ -23,9 +23,9 @@ struct Parser {
         return unpack_labeled_string(buf, buf, cur, std::back_inserter(name));
     }
 
-    static string get_readable_ip_address(std::span<std::uint8_t> ip) {
+    static std::string get_readable_ip_address(std::span<std::uint8_t> ip) {
         const char* sep = "";
-        string res;
+        std::string res;
         if (ip.size() == 4) {
             for (int i = 0; i < ip.size(); i++) {
                 res += sep + std::to_string(static_cast<std::uint8_t>(ip[i]));
