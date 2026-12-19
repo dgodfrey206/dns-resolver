@@ -154,19 +154,17 @@ private:
             temp.authority.clear();
             temp.additional.clear();
 
-            auto outgoing_buffer = std::make_shared<std::vector<std::uint8_t>>(temp.get_buffer());
-
-            //std::cout << "Sending this packet to root server: \n";
-            //std::cout << temp << endl;
-            upstream_query(*outgoing_buffer, root_ns_endpoint);
+            std::cout << "Sending this packet to root server: \n";
+            std::cout << temp << endl;
+            upstream_query(std::make_shared<std::vector<std::uint8_t>>(temp.get_buffer()), root_ns_endpoint);
         } else {
             on_upstream_reply(socket_, buffer, packet);
         }
     }
 
     
-    void upstream_query(const std::vector<std::uint8_t>& buffer, const udp::endpoint& endpoint) {
-        socket_.async_send_to(asio::buffer(buffer), endpoint, [self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
+    void upstream_query(std::shared_ptr<std::vector<std::uint8_t>> buffer, const udp::endpoint& endpoint) {
+        socket_.async_send_to(asio::buffer(*buffer), endpoint, [self=shared_from_this(), buffer](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes == 0) {
                 std::cerr << "Send error: " << ec.message() << '\n';
             }
@@ -223,14 +221,15 @@ private:
                 cout << new_packet << endl;
 
                 auto data = referral_record->rdata_;
+                auto payload = std::make_shared<std::vector<std::uint8_t>>(new_packet.get_buffer());
                 if (data.size() == 4) {
                     std::array<std::uint8_t, 4> address;
                     std::copy(data.begin(), data.end(), address.begin());
-                    upstream_query(new_packet.get_buffer(), make_endpoint(asio::ip::address_v4(address)));
+                    upstream_query(payload, make_endpoint(asio::ip::address_v4(address)));
                 } else {
                     std::array<std::uint8_t, 16> address;
                     std::copy(data.begin(), data.end(), address.begin());
-                    upstream_query(new_packet.get_buffer(), make_endpoint(asio::ip::address_v6(address)));
+                    upstream_query(payload, make_endpoint(asio::ip::address_v6(address)));
                 }
             }
         } else {
@@ -286,9 +285,10 @@ private:
                 }
             }
 
+            auto payload = std::make_shared<std::vector<std::uint8_t>>(outgoing_packet.get_buffer());
             cout << "Outgoing packet:\n";
             cout << outgoing_packet << endl;
-            socket_.async_send_to(asio::buffer(outgoing_packet.get_buffer()), root->endpoint_, [](const asio::error_code& ec, std::size_t bytes) {
+            socket_.async_send_to(asio::buffer(*payload), root->endpoint_, [payload](const asio::error_code& ec, std::size_t bytes) {
                 if (ec || bytes <= 0) {
                     cout << ec.message() << endl;
                 }
