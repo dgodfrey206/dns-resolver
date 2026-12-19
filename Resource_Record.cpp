@@ -21,7 +21,8 @@ Resource_Record Resource_Record::make_resource_record(std::span<std::uint8_t> bu
         cur += sizeof(std::uint32_t) * 5;
         break;
     }
-    case 0x5: { // CNAME
+    case 0x5:
+    case 0x2: { // CNAME
         cur = Parser::read_name(cur, buffer, data);
         break;
     }
