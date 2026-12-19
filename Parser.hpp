@@ -19,20 +19,8 @@ struct Parser {
 
     template<class T>
     static int read_name(int cur, std::span<std::uint8_t> const& buf, T& name) {
-        int pos = cur, prev = -1;
-        while (buf[pos] != 0) {
-            if ((buf[pos] & 0xc0) == 0xc0) {
-                if (prev == -1) prev = pos;
-                pos = (static_cast<uint16_t>(buf[pos] & ~0xc0) << 8) | buf[pos + 1];
-            } else {
-                name.insert(name.end(), buf.begin() + pos, buf.begin() + pos + 1 + buf[pos]);
-                pos += buf[pos] + 1;
-            }
-        }
-        name.push_back(0);
-        if (prev != -1)
-            return prev + 2;
-        return pos + 1;
+        // buf must be the full packet buffer to handle compression pointers
+        return unpack_labeled_string(buf, buf, cur, std::back_inserter(name));
     }
 
     static string get_readable_ipv4(std::span<std::uint8_t> ip) {
@@ -79,5 +67,27 @@ struct Parser {
         return packet;
     }
 };
+
+inline void unpack_resource_record(std::span<std::uint8_t const> buffer, Resource_Record& record) {
+    std::vector<std::uint8_t> unpacked_name;
+    unpack_labeled_string(buffer, record.name_, 0, std::back_inserter(unpacked_name));
+    record.name_ = unpacked_name;
+
+    int pos = 0;
+    std::vector<std::uint8_t> data;
+    // RDATA
+    switch (record.type_) {
+    case 0x6: { // SOA
+        pos = unpack_labeled_string(buffer, record.rdata_, pos, std::back_inserter(data)); // MNAME
+        pos = unpack_labeled_string(buffer, record.rdata_, pos, std::back_inserter(data)); // RNAME
+        data.reserve(data.size() + sizeof(std::uint32_t) * 5);
+        std::copy(record.rdata_.begin() + pos, record.rdata_.end(), std::back_inserter(data)); // SERIAL, REFRESH, RETRY, EXPIRE, TTL
+        break;
+    }
+    case 0x5: { // CNAME
+        pos = unpack_labeled_string(buffer, record.rdata_, pos, std::back_inserter(data));
+    }}
+    record.rdata_ = data;
+}
 
 #endif
