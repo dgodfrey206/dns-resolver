@@ -46,11 +46,12 @@ void Resource_Record::print(std::span<std::uint8_t> buffer, std::ostream& os) co
         << std::string(5, ' ') << "RDATA: ";
 
     switch (type_) {
+        // CNAME, NS
         case 0x2:
         case 0x5:
             print_labeled_string(buffer, rdata_, 0, os);
             break;
-        case 0x1: {
+        case 0x1: { // iPv4
             const char* sep = "";
             for (int i = 0; i < rdlength_; i++) {
                 os << sep  << std::to_string(static_cast<std::uint8_t>(rdata_[i]));

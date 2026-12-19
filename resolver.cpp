@@ -99,7 +99,7 @@ public:
 private:
 
     struct Query {
-        Query(Question const& q, std::uint16_t f, udp::endpoint e)
+        Query(Question const& q, std::uint16_t f, const udp::endpoint& e)
             : question_(q)
             , flags_(f)
             , endpoint_(e) {}
@@ -137,16 +137,29 @@ private:
 
         // QR=0 (query)
         if ((packet.flags & 0x8000) == 0) {
-            requests_[packet.id] = std::make_shared<Query>(packet.questions.back(), packet.flags, client_endpoint);
+            query_[packet.id] = std::make_shared<Query>(packet.questions.back(), packet.flags, client_endpoint);
 
-            // RA=1
-            if (packet.flags & 0x1000) {
-                // fetch from cache, don't send to root server
-                // but we can't right now, so just continue
+
+            // fetch from cache, don't send to root server
+            auto entry = std::make_pair(packet.questions.back().qname_, packet.questions.back().qtype_);
+            if (cache_.find(entry) != cache_.end()) {
+                cout << "Found entry in the cache!\n";
+                auto payload = std::make_shared<std::vector<std::uint8_t>>(cache_[entry]);
+                socket_.async_send_to(asio::buffer(*payload), client_endpoint, [payload](const asio::error_code& ec, std::size_t bytes) {
+                    if (ec || bytes <= 0) {
+                        cout << ec.message() << endl;
+                    }
+                });
+                return;
+            }
+
+            // RD=0, abort if not found in cache
+            if ((packet.flags & 0x0100) == 0) {
+                return;
             }
 
             std::uint16_t new_id = tid();
-            requests_[new_id] = requests_[packet.id];
+            query_[new_id] = query_[packet.id];
 
             auto temp = DNS_Packet(packet);
             temp.id = new_id;
@@ -174,8 +187,13 @@ private:
     }
 
     void on_upstream_reply(const asio::ip::udp::socket& socket, std::span<std::uint8_t> buffer, DNS_Packet& incoming_packet) {
-        auto root = requests_[incoming_packet.id];
+        auto root = query_[incoming_packet.id];
         uint16_t flags = incoming_packet.flags;
+
+        if (query_.find(incoming_packet.id) == query_.end()) {
+            cout << "Packet ID not recognized. Ignoring...\n";
+            return;
+        }
         cout << "Response:\n" << incoming_packet << endl;
 
         if (incoming_packet.has_referral()) {
@@ -205,12 +223,12 @@ private:
                 new_packet.id = tid();
                 new_packet.flags = 0;
 
-                requests_[new_packet.id] = requests_[incoming_packet.id];
+                query_[new_packet.id] = query_[incoming_packet.id];
 
                 new_packet.clear();
                 new_packet.add_question(query);
 
-                cout << "Sending this packet to " << Parser::get_readable_ipv4(referral_record->rdata_) << "\n";
+                cout << "Sending this packet to " << Parser::get_readable_ip_address(referral_record->rdata_) << "\n";
                 cout << new_packet << endl;
 
                 auto data = referral_record->rdata_;
@@ -235,7 +253,7 @@ private:
                 if ((flags & 0xf) == 0x3) { // RCODE=3, SOA
                     std::optional<Resource_Record> soa;
                     // find SOA
-                    for (auto& a : incoming_packet.authority) {
+                    for (auto const& a : incoming_packet.authority) {
                         if (a.type_ == 0x6) {
                             outgoing_packet.add_record(a, DNS_Packet::RecordType::AUTHORITY);
                             break;
@@ -253,14 +271,14 @@ private:
                     }
                 }
                 if ((flags & 0xf) == 0x3) { // RCODE=3, CNAME chain
-                    for (auto& canonical : cnames) {
+                    for (auto const& canonical : cnames) {
                         outgoing_packet.add_record(canonical, DNS_Packet::RecordType::ANSWER);
                     }
                 } else {
                     Resource_Record ans;
                     bool found = false;
                     for (auto const& x : incoming_packet.answers) {
-                        if (x.type_ == 0x01) {
+                        if (std::ranges::equal(x.name_, root->question_.qname_) && x.type_ == root->question_.qtype_) {
                             ans = x;
                             found = true;
                             break;
@@ -268,19 +286,18 @@ private:
                     }
                     if (found) {
                         outgoing_packet.add_record(ans, DNS_Packet::RecordType::ANSWER);
-
                         cout << outgoing_packet << endl;
-
-                        cout << "The IP address is: " << Parser::get_readable_ipv4(ans.rdata_) << endl;
+                        cout << "The IP address is: " << Parser::get_readable_ip_address(ans.rdata_) << endl;
                     } else {
                         std::cerr << "There's a problem\n";
                     }
                 }
             }
 
+            cache_[std::make_pair(root->question_.qname_, root->question_.qtype_)] = outgoing_packet.get_buffer();
+
+            cout << "Outgoing packet:\n" << outgoing_packet << endl;
             auto payload = std::make_shared<std::vector<std::uint8_t>>(outgoing_packet.get_buffer());
-            cout << "Outgoing packet:\n";
-            cout << outgoing_packet << endl;
             socket_.async_send_to(asio::buffer(*payload), root->endpoint_, [payload](const asio::error_code& ec, std::size_t bytes) {
                 if (ec || bytes <= 0) {
                     cout << ec.message() << endl;
@@ -297,7 +314,9 @@ private:
     }
 
 	asio::ip::udp::socket socket_;
-    std::unordered_map<std::uint16_t, std::shared_ptr<Query>> requests_;
+    std::unordered_map<std::uint16_t, std::shared_ptr<Query>> query_;
+    using Key = std::pair<std::vector<std::uint8_t>, std::uint16_t>;
+    std::map<Key, std::vector<std::uint8_t>> cache_;
 };
 
 int main()

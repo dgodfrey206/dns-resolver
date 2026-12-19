@@ -23,12 +23,23 @@ struct Parser {
         return unpack_labeled_string(buf, buf, cur, std::back_inserter(name));
     }
 
-    static string get_readable_ipv4(std::span<std::uint8_t> ip) {
+    static string get_readable_ip_address(std::span<std::uint8_t> ip) {
         const char* sep = "";
         string res;
-        for (int i = 0; i < ip.size(); i++) {
-            res += sep + std::to_string(static_cast<std::uint8_t>(ip[i]));
-            sep = ".";
+        if (ip.size() == 4) {
+            for (int i = 0; i < ip.size(); i++) {
+                res += sep + std::to_string(static_cast<std::uint8_t>(ip[i]));
+                sep = ".";
+            }
+        } else if (ip.size() == 6) {
+            for (int i = 0; i < ip.size(); i += 2) {
+                char temp[5] = {};
+                std::uint16_t value = static_cast<std::uint16_t>(ip[i]) << 8 | ip[i+1];
+                std::to_chars(temp, temp + 5, value, 16);
+                res += sep;
+                res += temp;
+                sep = ":";
+            }
         }
         return res;
     }
