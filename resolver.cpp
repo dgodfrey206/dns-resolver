@@ -139,7 +139,6 @@ private:
         if ((packet.flags & 0x8000) == 0) {
             query_[packet.id] = std::make_shared<Query>(packet.questions.back(), packet.flags, client_endpoint);
 
-
             // fetch from cache, don't send to root server
             auto entry = std::make_pair(packet.questions.back().qname_, packet.questions.back().qtype_);
             if (cache_.find(entry) != cache_.end()) {
@@ -294,10 +293,9 @@ private:
                 }
             }
 
-            cache_[std::make_pair(root->question_.qname_, root->question_.qtype_)] = outgoing_packet.get_buffer();
-
             cout << "Outgoing packet:\n" << outgoing_packet << endl;
             auto payload = std::make_shared<std::vector<std::uint8_t>>(outgoing_packet.get_buffer());
+            cache_[std::make_pair(root->question_.qname_, root->question_.qtype_)] = *payload;
             socket_.async_send_to(asio::buffer(*payload), root->endpoint_, [payload](const asio::error_code& ec, std::size_t bytes) {
                 if (ec || bytes <= 0) {
                     cout << ec.message() << endl;
