@@ -19,7 +19,7 @@ void send_packet(udp::socket& socket, udp::endpoint& endpoint) {
 		0x00, 0x00, // Answer RRs
 		0x00, 0x00, // Authority RRs
 		0x00, 0x00, // Additional RRs
-		0x6, 'v', 'o', 'v', 'g', '9', 'e', 0x3, 'c', 'o', 'm', 0x0,
+		0x5, 'y', 'a', 'h', 'o', 'o', 0x3, 'c', 'o', 'm', 0x0,
 		0x0, 0x01, // Question Type (A Record)
 		0x0, 0x01 // Question Class
 	};
