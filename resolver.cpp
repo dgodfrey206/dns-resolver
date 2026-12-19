@@ -189,17 +189,12 @@ private:
 
             std::map<std::vector<std::uint8_t>, Resource_Record> map;
             for (auto const& record : auths) {
-                std::vector<std::uint8_t> data;
-                unpack_labeled_string(buffer, record.rdata_, 0, std::back_inserter(data), false);
-                map[data] = record;
+                map[record.rdata_] = record;
             }
 
             std::optional<Resource_Record> referral_record;
             for (auto const& add_record : incoming_packet.additional) {
-                std::vector<std::uint8_t> data;
-                unpack_labeled_string(buffer, add_record.name_, 0, std::back_inserter(data), false);
-
-                if (auto it = map.find(data); it != map.end() && add_record.type_ == 0x1) {
+                if (auto it = map.find(add_record.name_); it != map.end() && add_record.type_ == 0x1) {
                     referral_record = add_record;
                     break;
                 }
