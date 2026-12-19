@@ -185,8 +185,6 @@ private:
 
             assert(auths.size() > 0);
 
-            auto buffer = incoming_packet.get_buffer();
-
             std::map<std::vector<std::uint8_t>, Resource_Record> map;
             for (auto const& record : auths) {
                 map[record.rdata_] = record;
@@ -228,7 +226,7 @@ private:
                 }
             }
         } else {
-            LOG("no referral. it could be the answer");
+            LOG("no referral. it could be the answer, or it could be an error");
 
             auto outgoing_packet = incoming_packet;
             outgoing_packet.clear(0x7); // clear Answer, Additional, Authority
@@ -288,56 +286,6 @@ private:
                     cout << ec.message() << endl;
                 }
             });
-            
-            /*//auto cname_records = incoming_packet.answers | std::views::filter([&](auto const& x) { return x.type_ == 0x05; })
-                                                | std::ranges::to<std::vector>();
-            
-            std::map<std::vector<std::uint8_t>, Resource_Record> cname_map;
-            for (auto const& a : incoming_packet.answers[i]) {
-                if (a.type_ == 0x05) {
-                    cname_map[a.name_] = r;
-                }
-            }
-
-            //for (auto const& r : cname_records) cname_map[r.name_] = r;
-
-            Resource_Record target_record;
-            auto target_name = root->question_.qname_;
-
-            for (int i = 0; i < 10 && cname_map.contains(target_name); i++) {
-                target_record = cname_map[target_name];
-                target_name = target_record.name_;
-            }
-
-            auto target_records = incoming_packet.answers | std::views::filter([&](Resource_Record const& x)
-                    { return std::tie(x.name_, x.class_, x.type_) == std::tie(target_name, root->question_.qclass_, root->question_.qtype_); })
-                                                | std::ranges::to<std::vector>();
-
-            asio::ip::udp::socket reply_socket(context);
-            if (!target_records.empty()) {
-                
-                DNS_Packet response_packet{ root->id_, static_cast<std::uint16_t>(root->flags_ | 0x8080) };
-                response_packet.questions.push_back(root->question_);
-                response_packet.qdcount = 1;
-                response_packet.ancount = 1 + cname_records.size();
-                response_packet.answers.push_back(target_records[0]);
-                response_packet.answers.insert(response_packet.answers.end(), cname_records.begin(), cname_records.end());
-                reply_socket.async_send_to(asio::buffer(response_packet.get_buffer()), root->endpoint_, [](const asio::error_code, std::size_t) {}); // send response using one of the target_records and all of the cname records
-            } else {
-                if (cname_records.empty()) {
-                    // there might be other records to check
-                    return;
-                }
-                // there are no records matching the client's request, but there are cname records that form a chain, the last of which
-                // is the domain we need. Use this domain (in target_name) to do another search for the record.
-                DNS_Packet response_packet{ tid(), 0x0000 };
-                response_packet.questions.push_back({ target_record.rdata_, target_record.type_, target_record.class_ });
-                response_packet.qdcount = 1;
-
-                clients_.link_new_id(incoming_packet.id, response_packet.id);
-                reply_socket.async_send_to(asio::buffer(response_packet.get_buffer()), root_ns_endpoint, [](const asio::error_code&, std::size_t){});
-                //send_query(id, target_record, make_endpoint(target_name)); // send query to the root nameserver with target_name as the endpoint
-            }*/
         }
     }
 
@@ -356,7 +304,6 @@ int main()
 {
   try
   {
-    
     asio::io_context context{};
     auto resolver = std::make_shared<dns_resolver>(context);
     resolver->start();
