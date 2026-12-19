@@ -144,7 +144,7 @@ private:
             if (cache_.find(entry) != cache_.end()) {
                 cout << "Found entry in the cache!\n";
                 auto payload = std::make_shared<std::vector<std::uint8_t>>(cache_[entry]);
-                socket_.async_send_to(asio::buffer(*payload), client_endpoint, [payload](const asio::error_code& ec, std::size_t bytes) {
+                socket_.async_send_to(asio::buffer(*payload), client_endpoint, [payload, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
                     if (ec || bytes <= 0) {
                         cout << ec.message() << endl;
                     }
@@ -296,7 +296,7 @@ private:
             cout << "Outgoing packet:\n" << outgoing_packet << endl;
             auto payload = std::make_shared<std::vector<std::uint8_t>>(outgoing_packet.get_buffer());
             cache_[std::make_pair(root->question_.qname_, root->question_.qtype_)] = *payload;
-            socket_.async_send_to(asio::buffer(*payload), root->endpoint_, [payload](const asio::error_code& ec, std::size_t bytes) {
+            socket_.async_send_to(asio::buffer(*payload), root->endpoint_, [payload, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
                 if (ec || bytes <= 0) {
                     cout << ec.message() << endl;
                 }
