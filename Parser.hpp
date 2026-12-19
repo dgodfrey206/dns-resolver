@@ -68,27 +68,4 @@ struct Parser {
     }
 };
 
-inline void unpack_resource_record(std::span<std::uint8_t const> buffer, Resource_Record& record) {
-    std::vector<std::uint8_t> unpacked_name;
-    unpack_labeled_string(buffer, record.name_, 0, std::back_inserter(unpacked_name));
-    record.name_ = unpacked_name;
-
-    int pos = 0;
-    std::vector<std::uint8_t> data;
-    // RDATA
-    switch (record.type_) {
-    case 0x6: { // SOA
-        pos = unpack_labeled_string(buffer, record.rdata_, pos, std::back_inserter(data)); // MNAME
-        pos = unpack_labeled_string(buffer, record.rdata_, pos, std::back_inserter(data)); // RNAME
-        data.reserve(data.size() + sizeof(std::uint32_t) * 5);
-        std::copy(record.rdata_.begin() + pos, record.rdata_.end(), std::back_inserter(data)); // SERIAL, REFRESH, RETRY, EXPIRE, TTL
-        break;
-    }
-    case 0x5: { // CNAME
-        pos = unpack_labeled_string(buffer, record.rdata_, pos, std::back_inserter(data));
-        break;
-    }}
-    record.rdata_ = data;
-}
-
 #endif

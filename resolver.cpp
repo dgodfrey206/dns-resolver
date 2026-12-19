@@ -8,7 +8,6 @@
 #include "Resource_Record.hpp"
 #include "Question.hpp"
 #include "DNS_Packet.hpp"
-#include "Client.hpp"
 using namespace std;
 using asio::ip::tcp;
 using asio::ip::udp;
@@ -246,7 +245,6 @@ private:
                     // find SOA
                     for (auto& a : incoming_packet.authority) {
                         if (a.type_ == 0x6) {
-                            unpack_resource_record(buffer, a);
                             outgoing_packet.add_record(a, DNS_Packet::RecordType::AUTHORITY);
                             break;
                         }
@@ -264,7 +262,6 @@ private:
                 }
                 if ((flags & 0xf) == 0x3) { // RCODE=3, CNAME chain
                     for (auto& canonical : cnames) {
-                        unpack_resource_record(buffer, canonical);
                         outgoing_packet.add_record(canonical, DNS_Packet::RecordType::ANSWER);
                     }
                 } else {
