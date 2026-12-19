@@ -9,9 +9,29 @@ Resource_Record Resource_Record::make_resource_record(std::span<std::uint8_t> bu
     res.ttl_ = Parser::consume_double_octet(buffer, cur);
     res.ttl_ = (res.ttl_ << 16) | Parser::consume_double_octet(buffer, cur);
     res.rdlength_ = Parser::consume_double_octet(buffer, cur);
-    for (int i = 0; i < res.rdlength_; i++) {
-        res.rdata_.push_back(buffer[cur++]);
+
+    std::vector<std::uint8_t> data;
+    // RDATA
+    switch (res.type_) {
+    case 0x6: { // SOA
+        cur = Parser::read_name(cur, buffer, data); // MNAME
+        cur = Parser::read_name(cur, buffer, data); // RNAME
+        data.reserve(data.size() + sizeof(std::uint32_t) * 5);
+        std::copy(buffer.begin() + cur, buffer.end(), std::back_inserter(data)); // SERIAL, REFRESH, RETRY, EXPIRE, TTL
+        cur += sizeof(std::uint32_t) * 5;
+        break;
     }
+    case 0x5: { // CNAME
+        cur = Parser::read_name(cur, buffer, data);
+        break;
+    }
+    default: // A/AAAA
+        for (int i = 0; i < res.rdlength_; i++) {
+            data.push_back(buffer[cur++]);
+        }
+        break;
+    }
+    res.rdata_ = data;
     return res;
 }
 
