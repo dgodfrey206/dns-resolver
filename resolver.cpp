@@ -36,7 +36,7 @@ Header
 +--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
 |                       ID                      | 2 bytes
 +--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
-|QR|   Opcode |AA|TC|RD|RA| Z | RCODE           | 2 bytes
+|QR|   OPCODE |AA|TC|RD|RA| Z | RCODE           | 2 bytes
 +--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
 |                   QDCOUNT                     | 2 bytes
 +--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
@@ -165,8 +165,9 @@ private:
          start_receive();
     }
 
-    void on_upstream_reply(const asio::ip::udp::socket& socket, std::span<std::uint8_t> buffer, const DNS_Packet& incoming_packet) {
+    void on_upstream_reply(const asio::ip::udp::socket& socket, std::span<std::uint8_t> buffer, DNS_Packet& incoming_packet) {
         auto root = clients_.get_root_profile(incoming_packet.id);
+        uint16_t flags = incoming_packet.flags;
         cout << "Response:\n" << incoming_packet << endl;
 
         if (incoming_packet.has_referral()) {
@@ -225,43 +226,80 @@ private:
         } else {
             LOG("no referral. it could be the answer");
 
-            if (incoming_packet.ancount > 0) {
-                Resource_Record ans;
-                bool found = false;
-                for (auto const& x : incoming_packet.answers) {
-                    if (x.type_ == 0x01) {
-                        ans = x;
-                        found = true;
-                        break;
+            auto outgoing_packet = incoming_packet;
+            outgoing_packet.clear(0x7); // clear Answer, Additional, Authority
+
+            if (incoming_packet.nscount > 0) {
+                if ((flags & 0xf) == 0x3) { // RCODE=3, SOA
+                    std::optional<Resource_Record> soa;
+                    // find SOA
+                    for (auto& a : incoming_packet.authority) {
+                        if (a.type_ == 0x6) {
+                            unpack_resource_record(buffer, a);
+                            outgoing_packet.add_record(a, DNS_Packet::RecordType::AUTHORITY);
+                            break;
+                        }
                     }
                 }
-                if (found) {
-                    auto outgoing_packet = incoming_packet;
-                    outgoing_packet.clear(0x7); // clear Answer, Additional, Authority
-                    outgoing_packet.add_record(ans, DNS_Packet::RecordType::ANSWER);
+            }
 
-                    cout << outgoing_packet << endl;
-
-                    cout << "The IP address is: " << Parser::get_readable_ipv4(ans.rdata_) << endl;
-                    
-                    socket_.async_send_to(asio::buffer(outgoing_packet.get_buffer()), root->endpoint_, [](const asio::error_code& ec, std::size_t bytes) {
-                        if (ec || bytes <= 0) {
-                            cout << ec.message() << endl;
-                        }
-                    });
+            if (incoming_packet.ancount > 0) {
+                std::vector<Resource_Record> cnames;
+                // find cnames
+                for (auto const& canonical : incoming_packet.answers) {
+                    if (canonical.type_ == 0x05) {
+                       cnames.push_back(canonical);
+                    }
+                }
+                if ((flags & 0xf) == 0x3) { // RCODE=3, CNAME chain
+                    for (auto& canonical : cnames) {
+                        unpack_resource_record(buffer, canonical);
+                        outgoing_packet.add_record(canonical, DNS_Packet::RecordType::ANSWER);
+                    }
                 } else {
-                    std::cerr << "There's a problem\n";
+                    Resource_Record ans;
+                    bool found = false;
+                    for (auto const& x : incoming_packet.answers) {
+                        if (x.type_ == 0x01) {
+                            ans = x;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (found) {
+                        outgoing_packet.add_record(ans, DNS_Packet::RecordType::ANSWER);
+
+                        cout << outgoing_packet << endl;
+
+                        cout << "The IP address is: " << Parser::get_readable_ipv4(ans.rdata_) << endl;
+                    } else {
+                        std::cerr << "There's a problem\n";
+                    }
                 }
             }
-            //std::cout << packet;
-            /*auto cname_records = incoming_packet.answers | std::views::filter([&](auto const& x) { return x.type_ == 0x05; })
+
+            cout << "Outgoing packet:\n";
+            cout << outgoing_packet << endl;
+            socket_.async_send_to(asio::buffer(outgoing_packet.get_buffer()), root->endpoint_, [](const asio::error_code& ec, std::size_t bytes) {
+                if (ec || bytes <= 0) {
+                    cout << ec.message() << endl;
+                }
+            });
+            
+            /*//auto cname_records = incoming_packet.answers | std::views::filter([&](auto const& x) { return x.type_ == 0x05; })
                                                 | std::ranges::to<std::vector>();
             
-            std::unordered_map<std::string_view, Resource_Record> cname_map;
-            for (auto const& r : cname_records) cname_map[r.name_] = r;
+            std::map<std::vector<std::uint8_t>, Resource_Record> cname_map;
+            for (auto const& a : incoming_packet.answers[i]) {
+                if (a.type_ == 0x05) {
+                    cname_map[a.name_] = r;
+                }
+            }
+
+            //for (auto const& r : cname_records) cname_map[r.name_] = r;
 
             Resource_Record target_record;
-            std::string_view target_name = root->question_.qname_;
+            auto target_name = root->question_.qname_;
 
             for (int i = 0; i < 10 && cname_map.contains(target_name); i++) {
                 target_record = cname_map[target_name];
