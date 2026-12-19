@@ -86,6 +86,7 @@ inline void unpack_resource_record(std::span<std::uint8_t const> buffer, Resourc
     }
     case 0x5: { // CNAME
         pos = unpack_labeled_string(buffer, record.rdata_, pos, std::back_inserter(data));
+        break;
     }}
     record.rdata_ = data;
 }

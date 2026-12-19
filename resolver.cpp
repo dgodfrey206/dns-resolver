@@ -99,6 +99,17 @@ public:
     }
 private:
 
+    struct Query {
+        Query(Question const& q, std::uint16_t f, udp::endpoint e)
+            : question_(q)
+            , flags_(f)
+            , endpoint_(e) {}
+            
+        Question question_;
+        std::uint16_t flags_;
+        udp::endpoint endpoint_;
+    };
+
     void start_receive() {
         
         auto buffer = std::make_shared<std::vector<std::uint8_t>>(4096);
@@ -127,7 +138,7 @@ private:
 
         // QR=0 (query)
         if ((packet.flags & 0x8000) == 0) {
-            clients_.add_client(packet.id, client_endpoint, packet.questions.back(), packet.flags);
+            requests_[packet.id] = std::make_shared<Query>(packet.questions.back(), packet.flags, client_endpoint);
 
             // RA=1
             if (packet.flags & 0x1000) {
@@ -136,7 +147,7 @@ private:
             }
 
             std::uint16_t new_id = tid();
-            clients_.link_new_id(packet.id, new_id);
+            requests_[new_id] = requests_[packet.id];
 
             auto temp = DNS_Packet(packet);
             temp.id = new_id;
@@ -166,7 +177,7 @@ private:
     }
 
     void on_upstream_reply(const asio::ip::udp::socket& socket, std::span<std::uint8_t> buffer, DNS_Packet& incoming_packet) {
-        auto root = clients_.get_root_profile(incoming_packet.id);
+        auto root = requests_[incoming_packet.id];
         uint16_t flags = incoming_packet.flags;
         cout << "Response:\n" << incoming_packet << endl;
 
@@ -204,7 +215,7 @@ private:
                 new_packet.id = tid();
                 new_packet.flags = 0;
 
-                clients_.link_new_id(incoming_packet.id, new_packet.id);
+                requests_[new_packet.id] = requests_[incoming_packet.id];
 
                 new_packet.clear();
                 new_packet.add_question(query);
@@ -346,7 +357,7 @@ private:
     }
 
 	asio::ip::udp::socket socket_;
-    client_manager clients_;
+    std::unordered_map<std::uint16_t, std::shared_ptr<Query>> requests_;
 };
 
 int main()

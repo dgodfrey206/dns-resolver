@@ -12,6 +12,7 @@
 struct DNS_Packet {
     auto get_buffer() const {
         std::vector<std::uint8_t> buffer;
+
         auto push_bytes = [&](auto... xs) {
             ([&](auto x) {
                 static_assert(std::is_integral_v<decltype(x)>);
@@ -19,7 +20,7 @@ struct DNS_Packet {
                     buffer.push_back((x >> (i * 8)) & 0xff);
             }(xs), ...);
         };
-
+    
         push_bytes(id, flags, qdcount, ancount, nscount, arcount);
         for (auto const& question : questions) {
             std::copy(question.qname_.begin(), question.qname_.end(), back_inserter(buffer));
