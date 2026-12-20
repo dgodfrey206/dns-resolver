@@ -2,12 +2,9 @@
 #include <cstdlib>
 #include <iostream>
 #include <cstdint>
-#include <bits/stdc++.h>
-using namespace std;
-
+#include <bitset>
 using asio::ip::tcp;
 using asio::ip::udp;
-
 
 void wait_for_response(udp::socket& socket);
 
@@ -50,6 +47,7 @@ int main() {
 }
 
 void handle_packet(std::span<std::uint8_t> buffer) {
+	using namespace std;
 	int cur = 0;
 	cout << "ID: " << hex << (static_cast<uint16_t>(buffer[cur] << 8) | buffer[cur+1]) << endl;
 	cur += 2;
