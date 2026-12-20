@@ -27,12 +27,12 @@ struct Parser {
         const char* sep = "";
         std::string res;
         if (ip.size() == 4) {
-            for (int i = 0; i < ip.size(); i++) {
+            for (std::size_t i = 0; i < ip.size(); i++) {
                 res += sep + std::to_string(static_cast<std::uint8_t>(ip[i]));
                 sep = ".";
             }
         } else if (ip.size() == 6) {
-            for (int i = 0; i < ip.size(); i += 2) {
+            for (std::size_t i = 0; i < ip.size(); i += 2) {
                 char temp[5] = {};
                 std::uint16_t value = static_cast<std::uint16_t>(ip[i]) << 8 | ip[i+1];
                 std::to_chars(temp, temp + 5, value, 16);

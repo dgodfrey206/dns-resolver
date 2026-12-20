@@ -171,7 +171,7 @@ private:
             std::cout << temp << std::endl;
             upstream_query(std::make_shared<std::vector<std::uint8_t>>(temp.get_buffer()), root_ns_endpoint);
         } else {
-            on_upstream_reply(socket_, buffer, packet);
+            on_upstream_reply(packet);
         }
     }
 
@@ -186,7 +186,7 @@ private:
          start_receive();
     }
 
-    void on_upstream_reply(const asio::ip::udp::socket& socket, std::span<std::uint8_t> buffer, DNS_Packet& incoming_packet) {
+    void on_upstream_reply(DNS_Packet& incoming_packet) {
         auto root = query_[incoming_packet.id];
         uint16_t flags = incoming_packet.flags;
 
