@@ -87,6 +87,34 @@ Answer/Authority/Additional Format
 
 */
 
+struct Query {
+    Query(Question const& q, std::uint16_t f, const udp::endpoint& e)
+        : question_(q) , flags_(f) , endpoint_(e) {}
+        
+    Question question_;
+    std::uint16_t flags_;
+    udp::endpoint endpoint_;
+};
+
+template<>
+struct std::hash<Question> {
+    std::size_t operator()(Question const& q) const {
+        std::size_t s = 0;
+        for (auto i{0uz}; i < q.qname_.size(); i++) {
+            s ^= std::hash<std::uint8_t>()(q.qname_[i]);
+        }
+        s ^= std::hash<std::uint8_t>()(q.qtype_) ^ std::hash<std::uint8_t>()(q.qclass_);
+        return s;
+    }
+};
+
+template<>
+struct std::equal_to<Question> {
+    bool operator()(Question const& q1, Question const& q2) const {
+        return std::ranges::equal(q1.qname_, q2.qname_) && q1.qtype_ == q2.qtype_ && q1.qclass_ == q2.qclass_;
+    }
+};
+
 class dns_resolver : public std::enable_shared_from_this<dns_resolver> {
 public:
     dns_resolver(asio::io_context& context) : socket_(context, udp::endpoint(udp::v4(), 5053))
@@ -98,17 +126,6 @@ public:
         start_receive();
     }
 private:
-
-    struct Query {
-        Query(Question const& q, std::uint16_t f, const udp::endpoint& e)
-            : question_(q)
-            , flags_(f)
-            , endpoint_(e) {}
-            
-        Question question_;
-        std::uint16_t flags_;
-        udp::endpoint endpoint_;
-    };
 
     void start_receive() {
         
@@ -141,7 +158,7 @@ private:
             query_[packet.id] = std::make_shared<Query>(packet.questions.back(), packet.flags, client_endpoint);
 
             // fetch from cache, don't send to root server
-            auto entry = std::make_pair(packet.questions.back().qname_, packet.questions.back().qtype_);
+            auto entry = packet.questions.back(); //std::make_pair(packet.questions.back().qname_, packet.questions.back().qtype_);
             if (cache_.find(entry) != cache_.end()) {
                 std::cout << "Found entry in the cache!\n";
                 auto payload = std::make_shared<std::vector<std::uint8_t>>(cache_[entry]);
@@ -171,7 +188,7 @@ private:
             std::cout << temp << std::endl;
             upstream_query(std::make_shared<std::vector<std::uint8_t>>(temp.get_buffer()), root_ns_endpoint);
         } else {
-            on_upstream_reply(packet);
+            on_upstream_reply(std::move(packet));
         }
     }
 
@@ -186,7 +203,7 @@ private:
          start_receive();
     }
 
-    void on_upstream_reply(DNS_Packet& incoming_packet) {
+    void on_upstream_reply(DNS_Packet&& incoming_packet) {
         auto root = query_[incoming_packet.id];
         uint16_t flags = incoming_packet.flags;
 
@@ -296,7 +313,7 @@ private:
 
             std::cout << "Outgoing packet:\n" << outgoing_packet << std::endl;
             auto payload = std::make_shared<std::vector<std::uint8_t>>(outgoing_packet.get_buffer());
-            cache_[std::make_pair(root->question_.qname_, root->question_.qtype_)] = *payload;
+            cache_[root->question_] = *payload;
             socket_.async_send_to(asio::buffer(*payload), root->endpoint_, [payload, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
                 if (ec || bytes <= 0) {
                     std::cout << ec.message() << std::endl;
@@ -315,7 +332,7 @@ private:
 	asio::ip::udp::socket socket_;
     std::unordered_map<std::uint16_t, std::shared_ptr<Query>> query_;
     using Key = std::pair<std::vector<std::uint8_t>, std::uint16_t>;
-    std::map<Key, std::vector<std::uint8_t>> cache_;
+    std::unordered_map<Question, std::vector<std::uint8_t>> cache_;
 };
 
 int main()
