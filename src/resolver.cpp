@@ -108,13 +108,6 @@ struct std::hash<Question> {
     }
 };
 
-template<>
-struct std::equal_to<Question> {
-    bool operator()(Question const& q1, Question const& q2) const {
-        return std::ranges::equal(q1.qname_, q2.qname_) && q1.qtype_ == q2.qtype_ && q1.qclass_ == q2.qclass_;
-    }
-};
-
 class dns_resolver : public std::enable_shared_from_this<dns_resolver> {
 public:
     dns_resolver(asio::io_context& context) : socket_(context, udp::endpoint(udp::v4(), 5053))
@@ -158,7 +151,7 @@ private:
             query_[packet.id] = std::make_shared<Query>(packet.questions.back(), packet.flags, client_endpoint);
 
             // fetch from cache, don't send to root server
-            auto entry = packet.questions.back(); //std::make_pair(packet.questions.back().qname_, packet.questions.back().qtype_);
+            auto entry = packet.questions.back()
             if (cache_.find(entry) != cache_.end()) {
                 std::cout << "Found entry in the cache!\n";
                 auto payload = std::make_shared<std::vector<std::uint8_t>>(cache_[entry]);
@@ -266,15 +259,13 @@ private:
             auto outgoing_packet = incoming_packet;
             outgoing_packet.clear(0x7); // clear Answer, Additional, Authority
 
-            if (incoming_packet.nscount > 0) {
-                if ((flags & 0xf) == 0x3) { // RCODE=3, SOA
-                    std::optional<Resource_Record> soa;
-                    // find SOA
-                    for (auto const& a : incoming_packet.authority) {
-                        if (a.type_ == 0x6) {
-                            outgoing_packet.add_record(a, DNS_Packet::RecordType::AUTHORITY);
-                            break;
-                        }
+            if (incoming_packet.nscount > 0 && (flags & 0xf) == 0x3) { // RCODE=3, SOA
+                std::optional<Resource_Record> soa;
+                // find SOA
+                for (auto const& auth : incoming_packet.authority) {
+                    if (auth.type_ == 0x6) {
+                        outgoing_packet.add_record(auth, DNS_Packet::RecordType::AUTHORITY);
+                        break;
                     }
                 }
             }
@@ -331,7 +322,6 @@ private:
 
 	asio::ip::udp::socket socket_;
     std::unordered_map<std::uint16_t, std::shared_ptr<Query>> query_;
-    using Key = std::pair<std::vector<std::uint8_t>, std::uint16_t>;
     std::unordered_map<Question, std::vector<std::uint8_t>> cache_;
 };
 
