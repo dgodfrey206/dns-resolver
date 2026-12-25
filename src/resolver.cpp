@@ -136,7 +136,7 @@ private:
     using Buffer = std::vector<std::uint8_t>;
     using BufferView = std::span<std::uint8_t>;
 
-    void send_client_message(udp::socket& socket, std::shared_ptr<Buffer> payload, std::shared_ptr<udp::endpoint> endpoint) {
+    void send_client_message(udp::socket& socket, BufferView payload, std::shared_ptr<udp::endpoint> endpoint) {
         std::cout << "Sending UDP payload!!!!\n";
         socket.async_send_to(asio::buffer(*payload), *endpoint, [=, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes <= 0) {
@@ -147,7 +147,7 @@ private:
         });
     }
 
-    void send_client_message(tcp::socket& socket, std::shared_ptr<Buffer> payload) {
+    void send_client_message(tcp::socket& socket, BufferView payload) {
         std::cout << "Sending TCP payload!!!!\n";
         asio::async_write(socket, asio::buffer(*payload), [=, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes <= 0) {
