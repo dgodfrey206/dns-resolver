@@ -88,13 +88,11 @@ Answer/Authority/Additional Format
 */
 
 struct Query {
-    Query(Question const& q, std::uint16_t f, const udp::endpoint& e)
-        : question_(q) , flags_(f) , endpoint_(e) {}
+    Query(Question const& q, std::uint16_t f)
+        : question_(q), flags_(f) {}
         
     Question question_;
     std::uint16_t flags_;
-    udp::endpoint endpoint_;
-    bool use_tcp = false;
 };
 
 template<>
@@ -121,24 +119,31 @@ public:
 
     void start() {
         start_receive();
-
-        auto tcp_link = tcp_connection::create(context_);
-        acceptor_.async_accept(tcp_link->socket_,
-            [=](const asio::error_code& ec) {
-                if (!ec) {
-                    asio::async_read(tcp_link->socket_,
-                        asio::buffer(&tcp_link->size_, 2), [=](const std::error_code& ec, std::size_t) {
-                            if (!ec) {
-                                auto buffer = std::make_shared<std::vector<std::uint8_t>>(ntohs(tcp_link->size_));
-                                asio::async_read(tcp_link->socket_, asio::buffer(*buffer),
-                                    [=](const asio::error_code&, std::size_t) {});
-                            }
-                        });
-
-                }
-            });
     }
 private:
+
+    using Buffer = std::vector<std::uint8_t>;
+    using BufferView = std::span<std::uint8_t>;
+
+    void send_client_message(udp::socket& socket, std::shared_ptr<Buffer> payload, std::shared_ptr<udp::endpoint> endpoint) {
+        std::cout << "Sending UDP payload!!!!\n";
+        socket.async_send_to(asio::buffer(*payload), *endpoint, [=, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
+            if (ec || bytes <= 0) {
+                std::cout << ec.message() << std::endl;
+            } else {
+                std::cout << "Sucessfully sent!\n";
+            }
+        });
+    }
+
+    void send_client_message(tcp::socket& socket, std::shared_ptr<Buffer> payload, std::shared_ptr<tcp::endpoint>) {
+        std::cout << "Sending TCP payload!!!!\n";
+        asio::async_write(socket, asio::buffer(*payload), [=, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
+            if (ec || bytes <= 0) {
+                std::cout << ec.message() << std::endl;
+            }
+        });
+    }
 
     void start_receive() {
         
@@ -153,39 +158,61 @@ private:
                 }
                 
                 if (!error && bytes_read > 0) {
-                    self->handle_packet(*buffer, bytes_read, *remote_endpoint);
+                    std::cout << "UDP\n";
+                    auto payload = self->handle_packet(*buffer, bytes_read);
+                    if (payload) {
+                        self->send_client_message(self->socket_, payload, remote_endpoint);
+                    }
                 } else {
                     std::cerr << "Receive error: " << error.message() << "\n";
                 }
             });
+
+        auto tcp_link = tcp_connection::create(context_);
+        acceptor_.async_accept(tcp_link->socket_,
+            [=, self=shared_from_this()](const asio::error_code& ec) {
+                if (!ec) {
+                    asio::async_read(tcp_link->socket_, asio::buffer(&tcp_link->size_, 2),
+                        [=](const std::error_code& ec, std::size_t) {
+                            if (!ec) {
+                                auto buffer = std::make_shared<std::vector<std::uint8_t>>(ntohs(tcp_link->size_));
+                                asio::async_read(tcp_link->socket_, asio::buffer(*buffer),
+                                    [=](const asio::error_code& ec, std::size_t bytes_read) {
+                                        if (!ec) {
+                                            auto payload = self->handle_packet(*buffer, bytes_read);
+                                            if (payload) {
+                                                auto endpoint = std::make_shared<tcp::endpoint>(tcp_link->socket_.remote_endpoint());
+                                                self->send_client_message(tcp_link->socket_, payload, endpoint);
+                                            }
+                                        }
+                                    });
+                            }
+                        });
+
+                }
+            });
     }
 
-    void handle_packet(std::span<std::uint8_t> buffer, size_t length, const udp::endpoint& client_endpoint) {
-        std::cout << "Received " << length << " bytes from " << client_endpoint << "\n";
+    std::shared_ptr<Buffer> handle_packet(std::span<std::uint8_t> buffer, size_t length) {
+        std::cout << "Received " << length << " bytes\n";
 
         DNS_Packet packet = Parser::parse_dns(buffer);
         //cout << packet << endl;
 
         // QR=0 (query)
         if ((packet.flags & 0x8000) == 0) {
-            query_[packet.id] = std::make_shared<Query>(packet.questions.back(), packet.flags, client_endpoint);
+            query_[packet.id] = std::make_shared<Query>(packet.questions.back(), packet.flags);
 
             // fetch from cache, don't send to root server
             auto entry = packet.questions.back();
             if (cache_.find(entry) != cache_.end()) {
                 std::cout << "Found entry in the cache!\n";
-                auto payload = std::make_shared<std::vector<std::uint8_t>>(cache_[entry]);
-                socket_.async_send_to(asio::buffer(*payload), client_endpoint, [payload, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
-                    if (ec || bytes <= 0) {
-                        std::cout << ec.message() << std::endl;
-                    }
-                });
-                return;
+                return std::make_shared<std::vector<std::uint8_t>>(cache_[entry]);
             }
 
             // RD=0, abort if not found in cache
             if ((packet.flags & 0x0100) == 0) {
-                return;
+                return nullptr;
             }
 
             std::uint16_t new_id = tid();
@@ -197,11 +224,12 @@ private:
             temp.authority.clear();
             temp.additional.clear();
 
-            std::cout << "Sending this packet to root server: \n";
-            std::cout << temp << std::endl;
+            // std::cout << "Sending this packet to root server: \n";
+            // std::cout << temp << std::endl;
             upstream_query(std::make_shared<std::vector<std::uint8_t>>(temp.get_buffer()), root_ns_endpoint);
+            return nullptr;
         } else {
-            on_upstream_reply(std::move(packet));
+            return on_upstream_reply(std::move(packet));
         }
     }
 
@@ -216,15 +244,15 @@ private:
          start_receive();
     }
 
-    void on_upstream_reply(DNS_Packet&& incoming_packet) {
+    std::shared_ptr<Buffer> on_upstream_reply(DNS_Packet&& incoming_packet) {
         auto root = query_[incoming_packet.id];
         uint16_t flags = incoming_packet.flags;
 
         if (query_.find(incoming_packet.id) == query_.end()) {
             std::cout << "Packet ID not recognized. Ignoring...\n";
-            return;
+            return nullptr;
         }
-        std::cout << "Response:\n" << incoming_packet << std::endl;
+        //std::cout << "Response:\n" << incoming_packet << std::endl;
 
         if (incoming_packet.has_referral()) {
             std::cout << "on_upstream_reply: has referral is true\n";
@@ -259,7 +287,7 @@ private:
                 new_packet.add_question(query);
 
                 std::cout << "Sending this packet to " << Parser::get_readable_ip_address(referral_record->rdata_) << "\n";
-                std::cout << new_packet << std::endl;
+                ///std::cout << new_packet << std::endl;
 
                 auto data = referral_record->rdata_;
                 auto payload = std::make_shared<std::vector<std::uint8_t>>(new_packet.get_buffer());
@@ -314,7 +342,7 @@ private:
                     }
                     if (found) {
                         outgoing_packet.add_record(ans, DNS_Packet::RecordType::ANSWER);
-                        std::cout << outgoing_packet << std::endl;
+                        //std::cout << outgoing_packet << std::endl;
                         std::cout << "The IP address is: " << Parser::get_readable_ip_address(ans.rdata_) << std::endl;
                     } else {
                         std::cerr << "There's a problem\n";
@@ -322,15 +350,12 @@ private:
                 }
             }
 
-            std::cout << "Outgoing packet:\n" << outgoing_packet << std::endl;
+            //std::cout << "Outgoing packet:\n" << outgoing_packet << std::endl;
             auto payload = std::make_shared<std::vector<std::uint8_t>>(outgoing_packet.get_buffer());
             cache_[root->question_] = *payload;
-            socket_.async_send_to(asio::buffer(*payload), root->endpoint_, [payload, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
-                if (ec || bytes <= 0) {
-                    std::cout << ec.message() << std::endl;
-                }
-            });
+            return payload;
         }
+        return nullptr;
     }
 
     uint16_t tid() {
