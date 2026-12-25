@@ -121,12 +121,14 @@ public:
         // UDP
         start_receive();
         // TCP
-        start_tcp_connection([=](std::shared_ptr<tcp_connection> tcp_link, const asio::error_code& ec, std::size_t bytes_read) {
+        start_tcp_connection([=, self=shared_from_this()](std::shared_ptr<tcp_connection> tcp_link, const asio::error_code& ec, std::size_t bytes_read) {
+            auto packet = Parser::parse_dns(tcp_link->buffer_);
             if (!self->query_.contains(packet.id)) {
                 self->reply_callback_[packet.id] = [=, self=shared_from_this()](BufferView view) {
                     self->send_client_message(tcp_link->socket, tcp_link->buffer_);
                 };
             }
+            self->handle_packet(packet);
         });
     }
 private:
