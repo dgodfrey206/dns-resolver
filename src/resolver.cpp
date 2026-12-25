@@ -168,16 +168,10 @@ private:
                 }
             });
 
-        auto tcp_link = tcp_connection::create(context_);
-        acceptor_.async_accept(tcp_link->socket_,
-            [=, self=shared_from_this()](const asio::error_code& ec) {
-                if (!ec) {
-                    asio::async_read(tcp_link->socket_, asio::buffer(&tcp_link->size_, 2),
-                        [=](const std::error_code& ec, std::size_t) {
-                            if (!ec) {
-                                auto buffer = std::make_shared<std::vector<std::uint8_t>>(ntohs(tcp_link->size_));
-                                asio::async_read(tcp_link->socket_, asio::buffer(*buffer),
-                                    [=](const asio::error_code& ec, std::size_t bytes_read) {
+        
+    }
+
+    /*[=](const asio::error_code& ec, std::size_t bytes_read) {
                                         if (!ec) {
                                             auto payload = self->handle_packet(*buffer, bytes_read);
                                             if (payload) {
@@ -185,10 +179,21 @@ private:
                                                 self->send_client_message(tcp_link->socket_, payload, endpoint);
                                             }
                                         }
-                                    });
+                                    });*/
+    template<class F>
+    void start_tcp_connection(F&& callback) {
+        auto tcp_link = tcp_connection::create(context_);
+        acceptor_.async_accept(tcp_link->socket_,
+            [=, self=shared_from_this()](const asio::error_code& ec) {
+                if (!ec) {
+                    asio::async_read(tcp_link->socket_, asio::buffer(&tcp_link->size_, 2),
+                        [=](const std::error_code& ec, std::size_t) {
+                            if (!ec) {
+                                tcp_link->buffer_.resize(ntohs(tcp_link->size_));
+                                asio::async_read(tcp_link->socket_, asio::buffer(tcp_link->buffer_),
+                                [=, f=std::forward<F>(f)](const std::error_code& ec, std::size_t bytes_read) { decltype(f)(tcp_link->buffer_, ec, bytes_read); });
                             }
                         });
-
                 }
             });
     }
