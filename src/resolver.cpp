@@ -121,11 +121,11 @@ public:
         // UDP
         start_receive();
         // TCP
-        start_tcp_connection([=, self=shared_from_this()](std::shared_ptr<tcp_connection> tcp_link, const asio::error_code& ec, std::size_t bytes_read) {
+        start_tcp_connection([=, self=shared_from_this()](std::shared_ptr<tcp_connection> tcp_link) {
             auto packet = Parser::parse_dns(tcp_link->buffer_);
             if (!self->query_.contains(packet.id)) {
                 self->reply_callback_[packet.id] = [=, self=shared_from_this()](BufferView view) {
-                    self->send_client_message(tcp_link->socket, tcp_link->buffer_);
+                    self->send_client_message(tcp_link->socket_, view);
                 };
             }
             self->handle_packet(packet);
@@ -204,11 +204,11 @@ private:
             [=, self=shared_from_this()](const asio::error_code& ec) {
                 if (!ec) {
                     asio::async_read(tcp_link->socket_, asio::buffer(&tcp_link->size_, 2),
-                        [=](const std::error_code& ec, std::size_t) {
-                            if (!ec) {
+                        [=](const std::error_code& ec, std::size_t bytes_read) {
+                            if (!ec && bytes_read > 0) {
                                 tcp_link->buffer_.resize(ntohs(tcp_link->size_));
                                 asio::async_read(tcp_link->socket_, asio::buffer(tcp_link->buffer_),
-                                [=, f=std::forward<F>(f)](const std::error_code& ec, std::size_t bytes_read) { decltype(f)(tcp_link, ec, bytes_read); });
+                                [=, f=std::forward<F>(f)](const std::error_code& ec, std::size_t bytes_read) { decltype(f)(tcp_link); });
                             }
                         });
                 }
