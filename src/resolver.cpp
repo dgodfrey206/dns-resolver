@@ -94,6 +94,7 @@ struct Query {
     Question question_;
     std::uint16_t flags_;
     udp::endpoint endpoint_;
+    bool use_tcp = false;
 };
 
 template<>
@@ -110,13 +111,32 @@ struct std::hash<Question> {
 
 class dns_resolver : public std::enable_shared_from_this<dns_resolver> {
 public:
-    dns_resolver(asio::io_context& context) : socket_(context, udp::endpoint(udp::v4(), 5053))
+    dns_resolver(asio::io_context& context)
+        : context_(context)
+        , socket_(context, udp::endpoint(udp::v4(), 5053))
+        , acceptor_(context, tcp::endpoint(tcp::v4(), 5053))
     {
         std::cout << "Server started!\n";
     }
 
     void start() {
         start_receive();
+
+        auto tcp_link = tcp_connection::create(context_);
+        acceptor_.async_accept(tcp_link->socket_,
+            [=](const asio::error_code& ec) {
+                if (!ec) {
+                    asio::async_read(tcp_link->socket_,
+                        asio::buffer(&tcp_link->size_, 2), [=](const std::error_code& ec, std::size_t) {
+                            if (!ec) {
+                                auto buffer = std::make_shared<std::vector<std::uint8_t>>(ntohs(tcp_link->size_));
+                                asio::async_read(tcp_link->socket_, asio::buffer(*buffer),
+                                    [=](const asio::error_code&, std::size_t) {});
+                            }
+                        });
+
+                }
+            });
     }
 private:
 
@@ -151,7 +171,7 @@ private:
             query_[packet.id] = std::make_shared<Query>(packet.questions.back(), packet.flags, client_endpoint);
 
             // fetch from cache, don't send to root server
-            auto entry = packet.questions.back()
+            auto entry = packet.questions.back();
             if (cache_.find(entry) != cache_.end()) {
                 std::cout << "Found entry in the cache!\n";
                 auto payload = std::make_shared<std::vector<std::uint8_t>>(cache_[entry]);
@@ -320,9 +340,29 @@ private:
         return distrib(gen);
     }
 
+    asio::io_context& context_;
 	asio::ip::udp::socket socket_;
+    asio::ip::tcp::acceptor acceptor_;
     std::unordered_map<std::uint16_t, std::shared_ptr<Query>> query_;
     std::unordered_map<Question, std::vector<std::uint8_t>> cache_;
+
+    struct tcp_connection : std::enable_shared_from_this<tcp_connection> {
+        tcp_connection(asio::io_context& context) : socket_(context)
+        {}
+
+        static std::shared_ptr<tcp_connection> create(asio::io_context& context) {
+            return std::make_shared<tcp_connection>(context);
+        }
+
+        void write(std::span<std::uint8_t> buffer) {
+            asio::async_write(socket_, asio::buffer(buffer),
+                [self=shared_from_this()](const asio::error_code, std::size_t) {});
+        }
+
+        std::size_t size_;
+        std::vector<std::uint8_t> buffer_;
+        tcp::socket socket_;
+    };
 };
 
 int main()

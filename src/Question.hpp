@@ -11,8 +11,6 @@ struct Question {
     uint16_t qtype_, qclass_;
     std::span<std::uint8_t> tld_;
 
-    bool operator==(Question const&) const = default;
-
     auto get_tld() & {
         if (!tld_.empty())
             return tld_;
