@@ -135,6 +135,8 @@ struct DNS_Packet {
     std::uint16_t qdcount, ancount, nscount, arcount;
     std::vector<Question> questions;
     std::vector<Resource_Record> answers, authority, additional;
+
+    std::shared_ptr<DNS_Packet> prev_ = nullptr;
 };
 
 #endif
