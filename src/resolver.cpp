@@ -89,14 +89,6 @@ Answer/Authority/Additional Format
 
 using namespace std;
 
-struct Query {
-    Query(Question const& q, std::uint16_t f)
-        : question_(q), flags_(f) {}
-        
-    Question question_;
-    std::uint16_t flags_;
-};
-
 template<>
 struct std::hash<Question> {
     std::size_t operator()(Question const& q) const {
@@ -160,7 +152,7 @@ private:
     }
 
     void start_receive() {
-        auto buffer = std::make_shared<std::vector<std::uint8_t>>(4096);
+        auto buffer = std::make_shared<Buffer>(4096);
         auto remote_endpoint = std::make_shared<asio::ip::udp::endpoint>();
         
         socket_.async_receive_from(
@@ -171,47 +163,37 @@ private:
                 }
                 
                 if (!error && bytes_read > 0) {
-                    std::cout << "UDP\n";
                     auto packet = Parser::parse_dns(*buffer);
 
                     // TC==1, which means the message is truncated and therefore TCP is needed to get the full packet
                     if (packet.flags & 0x200) {
-                        cout << "Message is truncated: " << bitset<16>(packet.flags) << "\n";
                         auto tcp_link = tcp_connection::create(self->context_);
                         tcp::endpoint tcp_endpoint(remote_endpoint->address(), remote_endpoint->port());
                         tcp_link->socket_.async_connect(tcp_endpoint, [=, self=self->shared_from_this()](const asio::error_code& ec) {
                             if (!ec) {
-                                cout<<"async_connect\n";
                                 auto previous_packet = self->query_chain_[packet.id];
                                 auto prev_packet_heap = std::make_shared<Buffer>(previous_packet->get_buffer());
                                 cout << "Previous packet:\n" << *previous_packet << endl;
-                                // Get the full packet
 
+                                // Get the full packet
                                 tcp_link->async_write(*prev_packet_heap, [=, self=self->shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
                                     if (!ec && bytes) {
                                         tcp_link->async_read([=, self=self->shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
                                             if (!ec && bytes > 0) {
-                                                cout << "calling handle_packet\n";
                                                 self->handle_packet(Parser::parse_dns(tcp_link->buffer_));
-                                            } else {
-                                                cout << "read: " << ec.message() << endl;
                                             }
                                         });
-                                    } else {
-                                        cout << "write: " << ec.message() << endl;
                                     }
                                 });
                             }
                         });
                     } else {
                         if (!self->query_chain_.contains(packet.id)) {
-                            cout << "New ID found!\n";
                             self->reply_callback_[packet.id] = [=, self=self->shared_from_this()](std::shared_ptr<Buffer> buf) {
                                 self->cache_[packet.questions.back()] = *buf;
                                 self->send_client_message(self->socket_, *buf, remote_endpoint);
                             };
                         }
-                        cout << "Calling handle_packet\n";
                         self->handle_packet(packet);
                     }
                 } else {
@@ -231,7 +213,7 @@ private:
                             if (!ec && bytes_read > 0) {
                                 tcp_link->buffer_.resize(ntohs(tcp_link->size_));
                                 asio::async_read(tcp_link->socket_, asio::buffer(tcp_link->buffer_),
-                                [=, f=(callback)](const std::error_code& ec, std::size_t br) { if (!ec && br) f(tcp_link); });
+                                [=, f=callback](const std::error_code& ec, std::size_t br) { if (!ec && br) f(tcp_link); });
                             }
                         });
                 }
@@ -239,19 +221,18 @@ private:
     }
 
     void handle_packet(DNS_Packet packet) {
-        //cout << packet << endl;
         // QR=0 (query)
-
         if ((packet.flags & 0x8000) == 0) {
             cout << "Query\n";
 
             append_packet(query_chain_[packet.id], std::make_shared<DNS_Packet>(packet));
 
             // fetch from cache, don't send to root server
+            // TODO: Remove reply_callback_ here since packet.id is not found within it
             auto entry = packet.questions.back();
             if (cache_.find(entry) != cache_.end()) {
                 std::cout << "Found entry in the cache!\n";
-                auto payload = std::make_shared<std::vector<std::uint8_t>>(cache_[entry]);
+                auto payload = std::make_shared<Buffer>(cache_[entry]);
                 reply_callback_[packet.id]( payload );
                 return;
             }
@@ -277,7 +258,7 @@ private:
     }
 
     
-    void upstream_query(std::shared_ptr<std::vector<std::uint8_t>> buffer, const udp::endpoint& endpoint) {
+    void upstream_query(std::shared_ptr<Buffer> buffer, const udp::endpoint& endpoint) {
         cout << "SENDING PACKET WITH ID = " << hex << Parser::parse_dns(*buffer).id << endl;
         socket_.async_send_to(asio::buffer(*buffer), endpoint, [self=shared_from_this(), buffer](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes == 0) {
@@ -312,7 +293,7 @@ private:
 
             assert(auths.size() > 0);
 
-            std::map<std::vector<std::uint8_t>, Resource_Record> map;
+            std::map<Buffer, Resource_Record> map;
             for (auto const& record : auths) {
                 map[record.rdata_] = record;
             }
@@ -422,10 +403,9 @@ private:
     asio::io_context& context_;
 	asio::ip::udp::socket socket_;
     asio::ip::tcp::acceptor acceptor_;
-    std::unordered_map<Question, std::vector<std::uint8_t>> cache_;
+    std::unordered_map<Question, Buffer> cache_;
     std::unordered_map<std::uint16_t, std::function<void(std::shared_ptr<Buffer>)>> reply_callback_;
     std::unordered_map<std::uint16_t, std::shared_ptr<DNS_Packet>> query_chain_;
-    //std::unordered_map<std::uint16_t, std::weak_ptr<DNS_Packet>> query_position_;
 
     struct tcp_connection : std::enable_shared_from_this<tcp_connection> {
         tcp_connection(asio::io_context& context) : socket_(context)
@@ -454,7 +434,6 @@ private:
             auto byte_length = std::make_shared<std::uint16_t>();
             asio::async_read(socket_, asio::buffer(byte_length.get(), 2), [=, self=shared_from_this()](const std::error_code& ec, std::size_t bytes_read) {
                 if (!ec && bytes_read > 0) {
-                    cout << "calling async_read\n";
                     self->buffer_.resize(ntohs(*byte_length));
                     asio::async_read(self->socket_, asio::buffer(self->buffer_), [=, self=self->shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
                         (callback)(ec, bytes);
