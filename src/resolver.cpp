@@ -259,7 +259,6 @@ private:
 
     
     void upstream_query(std::shared_ptr<Buffer> buffer, const udp::endpoint& endpoint) {
-        cout << "SENDING PACKET WITH ID = " << hex << Parser::parse_dns(*buffer).id << endl;
         socket_.async_send_to(asio::buffer(*buffer), endpoint, [self=shared_from_this(), buffer](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes == 0) {
                 std::cerr << "Send error: " << ec.message() << '\n';
