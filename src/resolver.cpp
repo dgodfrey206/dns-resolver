@@ -117,13 +117,17 @@ public:
         // TCP
         start_tcp_connection([=, self=shared_from_this()](std::shared_ptr<tcp_connection> tcp_link) {
             auto packet = Parser::parse_dns(tcp_link->buffer_);
-            if (!self->query_chain_.contains(packet.id)) {
-                self->reply_callback_[packet.id] = [=, self=self->shared_from_this()](std::shared_ptr<Buffer> buf) {
-                    self->cache_[packet.questions.back()] = *buf;
+            if (!packet) {
+                std::cerr << "Malformed packet. Ignoring..." << std::endl;
+                return;
+            }
+            if (!self->query_chain_.contains(packet->id)) {
+                self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<Buffer> buf) {
+                    self->cache_[*packet->question] = *buf;
                     self->send_client_message(tcp_link->socket_, *buf);
                 };
             }
-            self->handle_packet(packet);
+            self->handle_packet(*packet);
         });
     }
 private:
@@ -165,13 +169,18 @@ private:
                 if (!error && bytes_read > 0) {
                     auto packet = Parser::parse_dns(*buffer);
 
+                    if (!packet) {
+                        std::cerr << "Malformed packet. Ignoring..." << std::endl;
+                        return;
+                    }
+
                     // TC==1, which means the message is truncated and therefore TCP is needed to get the full packet
-                    if (packet.flags & 0x200) {
+                    if (packet->flags & 0x200) {cout<<"tc=1?\n";
                         auto tcp_link = tcp_connection::create(self->context_);
                         tcp::endpoint tcp_endpoint(remote_endpoint->address(), remote_endpoint->port());
                         tcp_link->socket_.async_connect(tcp_endpoint, [=, self=self->shared_from_this()](const asio::error_code& ec) {
                             if (!ec) {
-                                auto previous_packet = self->query_chain_[packet.id];
+                                auto previous_packet = self->query_chain_[packet->id];
                                 auto prev_packet_heap = std::make_shared<Buffer>(previous_packet->get_buffer());
                                 cout << "Previous packet:\n" << *previous_packet << endl;
 
@@ -180,7 +189,7 @@ private:
                                     if (!ec && bytes) {
                                         tcp_link->async_read([=, self=self->shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
                                             if (!ec && bytes > 0) {
-                                                self->handle_packet(Parser::parse_dns(tcp_link->buffer_));
+                                                self->handle_packet(*Parser::parse_dns(tcp_link->buffer_));
                                             }
                                         });
                                     }
@@ -188,13 +197,13 @@ private:
                             }
                         });
                     } else {
-                        if (!self->query_chain_.contains(packet.id)) {
-                            self->reply_callback_[packet.id] = [=, self=self->shared_from_this()](std::shared_ptr<Buffer> buf) {
-                                self->cache_[packet.questions.back()] = *buf;
+                        if (!self->query_chain_.contains(packet->id)) {
+                            self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<Buffer> buf) {
+                                self->cache_[*packet->question] = *buf;
                                 self->send_client_message(self->socket_, *buf, remote_endpoint);
                             };
                         }
-                        self->handle_packet(packet);
+                        self->handle_packet(*packet);
                     }
                 } else {
                     std::cerr << "Receive error: " << error.message() << "\n";
@@ -222,21 +231,22 @@ private:
 
     void handle_packet(DNS_Packet packet) {
         // QR=0 (query)
-        if ((packet.flags & 0x8000) == 0) {
-            cout << "Query\n";
-
+        if ((packet.flags & 0x8000) == 0) {cout<<"query!\n";
             append_packet(query_chain_[packet.id], std::make_shared<DNS_Packet>(packet));
+            cout<<"wait what\n";
 
             // fetch from cache, don't send to root server
             // TODO: Remove reply_callback_ here since packet.id is not found within it
-            auto entry = packet.questions.back();
+            cout<<packet<<endl;
+            auto entry = *packet.question;
+            cout<<"so here\n";
             if (cache_.find(entry) != cache_.end()) {
                 std::cout << "Found entry in the cache!\n";
                 auto payload = std::make_shared<Buffer>(cache_[entry]);
                 reply_callback_[packet.id]( payload );
                 return;
             }
-
+            cout<<"whatup";
             // RD=0, abort if not found in cache
             if ((packet.flags & 0x0100) == 0) {
                 return;
@@ -247,10 +257,10 @@ private:
             temp->clear(0x7);
 
             append_packet(query_chain_[packet.id], temp);
-
+            cout<<"huhhh";
             // std::cout << "Sending this packet to root server: \n";
             // std::cout << temp << std::endl;
-            cout << "Sending upstream query\n";
+            std::cout << "Sending upstream query\n";
             upstream_query(std::make_shared<Buffer>(temp->get_buffer()), root_ns_endpoint);
         } else {
             on_upstream_reply(std::move(packet));
@@ -263,7 +273,7 @@ private:
             if (ec || bytes == 0) {
                 std::cerr << "Send error: " << ec.message() << '\n';
             } else {
-                cout << "Sent " << bytes << " bytes to the next server\n";
+                std::cout << "Sent " << bytes << " bytes to the next server\n";
             }
          });
 
@@ -282,7 +292,7 @@ private:
         while (root->prev_)
             root = root->prev_;
         
-        auto root_question = root->questions.back();
+        auto root_question = *root->question;
         uint16_t flags = incoming_packet.flags;
 
         if (incoming_packet.has_referral()) {
@@ -307,7 +317,7 @@ private:
 
             if (referral_record) {
                 std::cout << "Referral record found\n";
-                auto query = incoming_packet.questions.back();
+                auto query = *incoming_packet.question;
                 auto new_packet = std::make_shared<DNS_Packet>(std::move(incoming_packet));
                 new_packet->id = tid();
                 new_packet->flags = 0;

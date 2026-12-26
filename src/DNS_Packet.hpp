@@ -10,6 +10,10 @@
 #include "Resource_Record.hpp"
 
 struct DNS_Packet {
+    DNS_Packet() {
+        question.emplace();
+    }
+
     auto get_buffer() const {
         std::vector<std::uint8_t> buffer;
 
@@ -22,10 +26,9 @@ struct DNS_Packet {
         };
     
         push_bytes(id, flags, qdcount, ancount, nscount, arcount);
-        for (auto const& question : questions) {
-            std::copy(question.qname_.begin(), question.qname_.end(), back_inserter(buffer));
-            push_bytes(question.qtype_, question.qclass_);
-        }
+
+        std::copy(question->qname_.begin(), question->qname_.end(), back_inserter(buffer));
+        push_bytes(question->qtype_, question->qclass_);
 
         for (auto const& v : {answers, authority, additional}) {
             for (auto const& record : v) {
@@ -52,8 +55,8 @@ struct DNS_Packet {
     };
 
     void add_question(Question const& question) {
-        questions.push_back(question);
-        qdcount++;
+        this->question.emplace(question);
+        qdcount = 1;
     }
 
     void add_record(Resource_Record const& record, RecordType type) {
@@ -81,7 +84,7 @@ struct DNS_Packet {
         };
 
         if (mask & (1 << 3)) {
-            questions.clear();
+            question.reset();
             qdcount = 0;
         }
 
@@ -101,11 +104,9 @@ struct DNS_Packet {
            << "\nARCOUNT: " << std::dec << packet.arcount << '\n';
         auto buffer = packet.get_buffer();
         if (packet.qdcount) {
-            os << "Start Questions:\n";
-            for (auto const& q : packet.questions) {
-                q.print(buffer, os);
-                os << '\n';
-            }
+            os << "Start Question:\n";
+            packet.question->print(buffer, os);
+            os << '\n';
         } else os << "No Question Section\n";
         if (packet.ancount) {
             os << "Start Answers:\n";
@@ -133,7 +134,7 @@ struct DNS_Packet {
 
     std::uint16_t id, flags;
     std::uint16_t qdcount, ancount, nscount, arcount;
-    std::vector<Question> questions;
+    std::optional<Question> question;
     std::vector<Resource_Record> answers, authority, additional;
 
     std::shared_ptr<DNS_Packet> prev_ = nullptr;
