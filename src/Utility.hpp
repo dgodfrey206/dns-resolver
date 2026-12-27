@@ -13,7 +13,7 @@ inline asio::ip::udp::endpoint make_endpoint(asio::ip::address address) {
     return asio::ip::udp::endpoint(address, DNS_PORT);
 }
 
-inline asio::ip::udp::endpoint root_ns_endpoint = make_endpoint(asio::ip::address_v4::from_string(ROOT_NS_IP.data()));
+inline asio::ip::udp::endpoint root_ns_endpoint = make_endpoint(asio::ip::make_address_v4(ROOT_NS_IP));
 
 template<class Iterator>
 inline std::size_t unpack_labeled_string(std::span<const std::uint8_t> buffer, std::span<const std::uint8_t> data, std::size_t index, Iterator it, bool as_text = false) {
