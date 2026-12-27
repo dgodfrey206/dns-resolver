@@ -1,0 +1,22 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    container:
+      image: alpine:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: apk add --no-cache g++ make
+      - name: Build static binary
+        run: make release
+      - name: Upload Release Binary
+        uses: softprops/action-gh-release@v2
+        with:
+          files: my-dns-resolver
