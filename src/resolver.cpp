@@ -90,18 +90,6 @@ Answer/Authority/Additional Format
 
 using namespace std;
 
-template<>
-struct std::hash<Question> {
-    std::size_t operator()(Question const& q) const {
-        std::size_t s = 0;
-        for (auto i{0uz}; i < q.qname_.size(); i++) {
-            s ^= std::hash<std::uint8_t>()(q.qname_[i]);
-        }
-        s ^= std::hash<std::uint8_t>()(q.qtype_) ^ std::hash<std::uint8_t>()(q.qclass_);
-        return s;
-    }
-};
-
 class dns_resolver : public std::enable_shared_from_this<dns_resolver> {
 public:
     dns_resolver(asio::io_context& context)
@@ -264,15 +252,7 @@ private:
             new_packet->id = tid();
             new_packet->clear(0x7);
 
-            // QNAME Minimization
-            auto& question = new_packet->question;
-            int index = 0;
-            if (new_packet->status < (int)question->labels_.size())
-                index = (-1 * new_packet->status) - 1;
-            
-            auto miniq = packet.question->label_view(index);
-            question->qname_.resize(miniq.size());
-            question->qname_.assign(miniq.begin(), miniq.end());
+            new_packet->question->minimize_qname(packet.question.value(), new_packet->status);
 
             append_packet(query_chain_[packet.id], new_packet);
             std::cout << "Sending this packet to root server: \n";
@@ -344,16 +324,7 @@ private:
                 new_packet->status = query_chain_[incoming_packet.id]->status + 1;
                 new_packet->clear();
                 new_packet->add_question(query);
-
-                // QNAME Minimization
-                auto& question = new_packet->question;
-                int index = 0;
-                if (new_packet->status < (int)question->labels_.size())
-                    index = (-1 * new_packet->status) - 1;
-                
-                auto miniq = root->question->label_view(index);
-                question->qname_.resize(miniq.size());
-                question->qname_.assign(miniq.begin(), miniq.end());
+                new_packet->question->minimize_qname(root->question.value(), new_packet->status);
 
                 append_packet(query_chain_[incoming_packet.id], new_packet);
 
@@ -402,19 +373,19 @@ private:
                         outgoing_packet.add_record(canonical, DNS_Packet::RecordType::ANSWER);
                     }
                 } else {
-                    Resource_Record ans;
-                    bool found = false;
+                    std::vector<Resource_Record> records;
                     for (auto const& x : incoming_packet.answers) {
-                        if (std::ranges::equal(x.name_, root_question.qname_) && x.type_ == root_question.qtype_) {
-                            ans = x;
-                            found = true;
-                            break;
+                        if (RRSet(x) == RRSet(root_question)) {
+                            records.push_back(x);
                         }
                     }
-                    if (found) {
-                        outgoing_packet.add_record(ans, DNS_Packet::RecordType::ANSWER);
+                    if (!records.empty()) {
+                        for (auto const& record : records) {
+                            std::cout << "The IP address is: " << Parser::get_readable_ip_address(record.rdata_) << std::endl;
+                            outgoing_packet.add_record(record, DNS_Packet::RecordType::ANSWER);
+                        }
                         //std::cout << outgoing_packet << std::endl;
-                        std::cout << "The IP address is: " << Parser::get_readable_ip_address(ans.rdata_) << std::endl;
+                        
                     } else {
                         std::cerr << "There's a problem\n";
                     }
@@ -438,6 +409,10 @@ private:
         else
             packet->prev_ = prevtail;
         query_chain_[packet->id] = packet;
+    }
+
+    std::size_t RRSet(Question const& q) {
+        return std::hash<Question>{}(q);
     }
 
     asio::io_context& context_;
