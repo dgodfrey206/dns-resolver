@@ -120,8 +120,9 @@ public:
                 return;
             }
             if (!self->query_chain_.contains(packet->id)) {
-                self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<Buffer> buf) {
-                    self->send_client_message(tcp_link->socket_, buf);
+                self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<DNS_Packet> client_response) {
+                    client_response->id = packet->id;
+                    self->send_client_message(tcp_link->socket_, client_response->get_buffer(std::make_shared<Buffer>()));
                 };
             }
             std::optional<std::shared_ptr<Buffer>> result;
@@ -203,8 +204,9 @@ private:
                         });
                     } else {
                         if (!self->query_chain_.contains(packet->id)) {
-                            self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<Buffer> buf) {
-                                self->send_client_message(self->socket_, buf, remote_endpoint);
+                            self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<DNS_Packet> client_response) {
+                                client_response->id = packet->id;
+                                self->send_client_message(self->socket_, client_response->get_buffer(std::make_shared<Buffer>()), remote_endpoint);
                             };
                         }
                         std::optional<std::shared_ptr<Buffer>> result;
@@ -350,6 +352,11 @@ private:
             LOG("no referral. it could be the answer, or it could be an error");
 
             auto outgoing_packet = incoming_packet;
+            outgoing_packet.flags |= (1 << 15);
+            outgoing_packet.flags |= (incoming_packet.flags & 0x7800);
+            outgoing_packet.flags |= (incoming_packet.flags & (1 << 8));
+            outgoing_packet.flags |= (1 << 7);
+            outgoing_packet.flags |= (incoming_packet.flags & 0xf);
             outgoing_packet.clear(0x7); // clear Answer, Additional, Authority
 
             if (incoming_packet.nscount > 0 && (flags & 0xf) == 0x3) { // RCODE=3, SOA
@@ -423,7 +430,10 @@ private:
                 }};
             }
 
-            reply_callback_[root->id]( outgoing_packet.get_buffer(std::make_shared<Buffer>()) );
+            std::cout << "This packet has the answer\n";
+            std::cout << outgoing_packet << std::endl;
+
+            reply_callback_[root->id]( std::make_shared<DNS_Packet>(outgoing_packet) );
         }
     }
 
@@ -457,7 +467,7 @@ private:
 	asio::ip::udp::socket socket_;
     asio::ip::tcp::acceptor acceptor_;
     LRUCache<std::size_t, std::vector<Resource_Record>> cache_;
-    std::unordered_map<std::uint16_t, std::function<void(std::shared_ptr<Buffer>)>> reply_callback_;
+    std::unordered_map<std::uint16_t, std::function<void(std::shared_ptr<DNS_Packet>)>> reply_callback_;
     std::unordered_map<std::uint16_t, std::shared_ptr<DNS_Packet>> query_chain_;
 
     std::mutex mut_;

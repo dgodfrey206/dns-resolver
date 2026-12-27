@@ -105,7 +105,7 @@ struct DNS_Packet {
     }
 
     friend std::ostream& operator<<(std::ostream& os, DNS_Packet const& packet) {
-        os << "ID: " << std::hex << packet.id << "\nFlags: " << std::bitset<16>(packet.flags) << '\n';
+        os << "ID: " << std::dec << packet.id << "\nFlags: " << std::bitset<16>(packet.flags) << '\n';
         os << "QDCOUNT: "   << std::dec << packet.qdcount
            << "\nANCOUNT: " << std::dec << packet.ancount
            << "\nNSCOUNT: " << std::dec << packet.nscount
