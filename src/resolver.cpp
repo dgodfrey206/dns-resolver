@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <thread>
 #include <stop_token>
+#include <charconv>
 #include "Parser.hpp"
 #include "Resource_Record.hpp"
 #include "Question.hpp"
