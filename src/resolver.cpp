@@ -10,6 +10,7 @@
 #include "Resource_Record.hpp"
 #include "Question.hpp"
 #include "DNS_Packet.hpp"
+#include "LRUCache.hpp"
 using asio::ip::tcp;
 using asio::ip::udp;
 
@@ -107,6 +108,7 @@ public:
         : context_(context)
         , socket_(context, udp::endpoint(udp::v4(), 5053))
         , acceptor_(context, tcp::endpoint(tcp::v4(), 5053))
+        , cache_(50)
     {
         std::cout << "Server started!\n";
     }
@@ -123,11 +125,15 @@ public:
             }
             if (!self->query_chain_.contains(packet->id)) {
                 self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<Buffer> buf) {
-                    self->cache_[*packet->question] = *buf;
-                    self->send_client_message(tcp_link->socket_, *buf);
+                    self->cache_.put(*packet->question, *buf);
+                    self->send_client_message(tcp_link->socket_, buf);
                 };
             }
-            self->handle_packet(*packet);
+            std::optional<std::shared_ptr<Buffer>> result;
+            self->handle_packet(*packet, result);
+            if (result) {
+                self->send_client_message(tcp_link->socket_, *result);
+            }
         });
     }
 private:
@@ -135,9 +141,9 @@ private:
     using Buffer = std::vector<std::uint8_t>;
     using BufferView = std::span<std::uint8_t>;
 
-    void send_client_message(udp::socket& socket, const Buffer& payload, std::shared_ptr<udp::endpoint> endpoint) {
+    void send_client_message(udp::socket& socket, std::shared_ptr<Buffer> payload, std::shared_ptr<udp::endpoint> endpoint) {
         std::cout << "Sending UDP payload!!!!\n";
-        socket.async_send_to(asio::buffer(payload), *endpoint, [=, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
+        socket.async_send_to(asio::buffer(*payload), *endpoint, [=, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes <= 0) {
                 std::cout << ec.message() << std::endl;
             } else {
@@ -146,9 +152,9 @@ private:
         });
     }
 
-    void send_client_message(tcp::socket& socket, const Buffer& payload) {
+    void send_client_message(tcp::socket& socket, std::shared_ptr<Buffer> payload) {
         std::cout << "Sending TCP payload!!!!\n";
-        asio::async_write(socket, asio::buffer(payload), [=, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
+        asio::async_write(socket, asio::buffer(*payload), [=, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes <= 0) {
                 std::cout << ec.message() << std::endl;
             }
@@ -189,7 +195,11 @@ private:
                                     if (!ec && bytes) {
                                         tcp_link->async_read([=, self=self->shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
                                             if (!ec && bytes > 0) {
-                                                self->handle_packet(*Parser::parse_dns(tcp_link->buffer_));
+                                                std::optional<std::shared_ptr<Buffer>> result;
+                                                self->handle_packet(*Parser::parse_dns(tcp_link->buffer_), result);
+                                                if (result) {
+                                                    self->send_client_message(tcp_link->socket_, *result);
+                                                }
                                             }
                                         });
                                     }
@@ -199,11 +209,15 @@ private:
                     } else {
                         if (!self->query_chain_.contains(packet->id)) {
                             self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<Buffer> buf) {
-                                self->cache_[*packet->question] = *buf;
-                                self->send_client_message(self->socket_, *buf, remote_endpoint);
+                                self->cache_.put(*packet->question, *buf);
+                                self->send_client_message(self->socket_, buf, remote_endpoint);
                             };
                         }
-                        self->handle_packet(*packet);
+                        std::optional<std::shared_ptr<Buffer>> result;
+                        self->handle_packet(*packet, result);
+                        if (result) {
+                            self->send_client_message(self->socket_, *result, remote_endpoint);
+                        }
                     }
                 } else {
                     std::cerr << "Receive error: " << error.message() << "\n";
@@ -229,7 +243,7 @@ private:
             });
     }
 
-    void handle_packet(DNS_Packet packet) {
+    void handle_packet(DNS_Packet packet, std::optional<std::shared_ptr<Buffer>>& cached_result) {
         // QR=0 (query)
         if ((packet.flags & 0x8000) == 0) {
             append_packet(query_chain_[packet.id], std::make_shared<DNS_Packet>(packet));
@@ -239,10 +253,9 @@ private:
             std::cout << "Received this query from a client:\n" << packet << endl;
             auto entry = *packet.question;
             
-            if (cache_.find(entry) != cache_.end()) {
+            if (cache_.get(entry)) {
                 std::cout << "Found entry in the cache!\n";
-                auto payload = std::make_shared<Buffer>(cache_[entry]);
-                reply_callback_[packet.id]( payload );
+                cached_result.emplace(std::make_shared<Buffer>(*cache_.get(entry)));
                 return;
             }
             
@@ -434,7 +447,7 @@ private:
     asio::io_context& context_;
 	asio::ip::udp::socket socket_;
     asio::ip::tcp::acceptor acceptor_;
-    std::unordered_map<Question, Buffer> cache_;
+    LRUCache<Question, Buffer> cache_;
     std::unordered_map<std::uint16_t, std::function<void(std::shared_ptr<Buffer>)>> reply_callback_;
     std::unordered_map<std::uint16_t, std::shared_ptr<DNS_Packet>> query_chain_;
 
