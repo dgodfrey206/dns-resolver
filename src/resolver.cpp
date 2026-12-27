@@ -231,14 +231,10 @@ private:
         acceptor_.async_accept(tcp_link->socket_,
             [=, self=shared_from_this()](const asio::error_code& ec) {
                 if (!ec) {
-                    asio::async_read(tcp_link->socket_, asio::buffer(&tcp_link->size_, 2),
-                        [=](const std::error_code& ec, std::size_t bytes_read) {
-                            if (!ec && bytes_read > 0) {
-                                tcp_link->buffer_.resize(ntohs(tcp_link->size_));
-                                asio::async_read(tcp_link->socket_, asio::buffer(tcp_link->buffer_),
-                                [=, f=callback](const std::error_code& ec, std::size_t br) { if (!ec && br) f(tcp_link); });
-                            }
-                        });
+                    tcp_link->async_read([=, self=self->shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
+                        if (!ec && bytes)
+                            callback(tcp_link);
+                    });
                 }
             });
     }
@@ -473,7 +469,7 @@ private:
                 if (!ec && bytes) {
                     (callback)(ec, bytes);
                 } else {
-                    cout << "tcp_conn: " << ec.message() << endl;
+                    std::cerr << "tcp_conn: " << ec.message() << endl;
                 }
             });
         }
@@ -488,7 +484,7 @@ private:
                         (callback)(ec, bytes);
                     });
                 } else {
-                    cout << "tcp_conn read: " << ec.message() << endl;
+                    std::cerr << "tcp_conn read: " << ec.message() << endl;
                 }
             });                                      
         }
