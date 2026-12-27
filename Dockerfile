@@ -9,6 +9,8 @@ RUN make release CXX=clang++
 FROM scratch
 COPY --from=builder /app/resolver /resolver
 
+RUN apk add --no-cache clang lld make libc++-static musl-dev linux-headers asio-dev
+
 EXPOSE 53/udp
 EXPOSE 53/tcp
 
