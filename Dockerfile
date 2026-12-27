@@ -1,6 +1,6 @@
 # Stage 1: Build static C++26 binary with Clang
 FROM alpine:latest AS builder
-RUN apk add --no-cache clang lld make libc++-static musl-dev linux-headers asio-dev
+RUN apk add --no-cache clang lld make libc++-static compiler-rt musl-dev linux-headers asio-dev
 WORKDIR /app
 COPY . .
 RUN make release CXX=clang++

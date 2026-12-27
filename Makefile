@@ -1,6 +1,6 @@
 CXX = clang++
 CXXFLAGS = -Wall -Wextra -std=c++26 -Isrc -Irc -MMD -MP
-RELEASE_FLAGS = -O3 -DNDEBUG -static -s
+RELEASE_FLAGS = -O3 -DNDEBUG -static -s -fuse-ld=lld -stdlib=libc++
 
 # Main executable files
 SRCS = src/resolver.cpp src/Resource_Record.cpp
