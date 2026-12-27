@@ -232,11 +232,10 @@ private:
         if ((packet.flags & 0x8000) == 0) {
             append_packet(query_chain_[packet.id], std::make_shared<DNS_Packet>(packet));
 
-            // fetch from cache, don't send to root server
-            // TODO: Remove reply_callback_ here since packet.id is not found within it
             std::cout << "Received this query from a client:\n" << packet << endl;
+
+            // fetch from cache, don't send to root server
             auto entry = *packet.question;
-            
             if (cache_.get(entry)) {
                 std::cout << "Found entry in the cache!\n";
                 cached_result.emplace(std::make_shared<Buffer>(*cache_.get(entry)));
@@ -251,10 +250,9 @@ private:
             auto new_packet = std::make_shared<DNS_Packet>(packet);
             new_packet->id = tid();
             new_packet->clear(0x7);
-
             new_packet->question->minimize_qname(packet.question.value(), new_packet->status);
-
             append_packet(query_chain_[packet.id], new_packet);
+
             std::cout << "Sending this packet to root server: \n";
             std::cout << *new_packet << std::endl;
             std::cout << "Sending upstream query\n";
@@ -294,11 +292,7 @@ private:
 
         if (incoming_packet.has_referral()) {
             std::cout << "on_upstream_reply: has referral is true\n";
-            auto prev = query_chain_[incoming_packet.id];
-            int index = 0;
-            if (prev->status < (int)root->question->labels_.size())
-                index = (-1 * prev->status) - 1;
-            auto auths = incoming_packet.authority | std::views::filter([&](auto const& x) { return std::ranges::equal(x.name_, root->question->label_view(index)); }) | std::ranges::to<std::vector>();
+            auto auths = incoming_packet.authority | std::views::filter([&](auto const& x) { return std::ranges::equal(x.name_, incoming_packet.question->qname_); }) | std::ranges::to<std::vector>();
 
             assert(auths.size() > 0);
 
