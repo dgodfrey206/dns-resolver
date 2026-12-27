@@ -99,13 +99,13 @@ using namespace std;
 
 class dns_resolver : public std::enable_shared_from_this<dns_resolver> {
 public:
-    dns_resolver(asio::io_context& context)
+    dns_resolver(asio::io_context& context, int port)
         : context_(context)
-        , socket_(context, udp::endpoint(udp::v4(), 5053))
-        , acceptor_(context, tcp::endpoint(tcp::v4(), 5053))
+        , socket_(context, udp::endpoint(udp::v4(), port))
+        , acceptor_(context, tcp::endpoint(tcp::v4(), port))
         , cache_(50)
     {
-        std::cout << "Server started!\n";
+        std::cout << "Server started on port " << port << "!\n";
     }
 
     void start() {
@@ -511,12 +511,18 @@ private:
     };
 };
 
-int main()
+int main(int argc, char* argv[])
 {
+  if (argc < 2) {
+    std::cerr << "./resolver [port]" << std::endl;
+    return 0;
+  }
   try
   {
     asio::io_context context{};
-    auto resolver = std::make_shared<dns_resolver>(context);
+    int port;
+    std::from_chars(argv[1], argv[1] + std::strlen(argv[1]), port);
+    auto resolver = std::make_shared<dns_resolver>(context, port);
     resolver->start();
     context.run();
   }
