@@ -54,6 +54,12 @@ struct DNS_Packet {
         ADDITIONAL
     };
 
+    enum {
+        AWAITING_ROOT_RESPONSE,
+        AWAITING_TLD_RESPONSE,
+        AWAITING_AUTH_RESPONSE
+    };
+
     void add_question(Question const& question) {
         this->question.emplace(question);
         qdcount = 1;
@@ -136,6 +142,7 @@ struct DNS_Packet {
     std::uint16_t qdcount, ancount, nscount, arcount;
     std::optional<Question> question;
     std::vector<Resource_Record> answers, authority, additional;
+    int status{AWAITING_ROOT_RESPONSE};
 
     std::shared_ptr<DNS_Packet> prev_ = nullptr;
 };

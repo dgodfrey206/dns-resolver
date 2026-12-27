@@ -175,7 +175,7 @@ private:
                     }
 
                     // TC==1, which means the message is truncated and therefore TCP is needed to get the full packet
-                    if (packet->flags & 0x200) {cout<<"tc=1?\n";
+                    if (packet->flags & 0x200) {
                         auto tcp_link = tcp_connection::create(self->context_);
                         tcp::endpoint tcp_endpoint(remote_endpoint->address(), remote_endpoint->port());
                         tcp_link->socket_.async_connect(tcp_endpoint, [=, self=self->shared_from_this()](const asio::error_code& ec) {
@@ -231,37 +231,45 @@ private:
 
     void handle_packet(DNS_Packet packet) {
         // QR=0 (query)
-        if ((packet.flags & 0x8000) == 0) {cout<<"query!\n";
+        if ((packet.flags & 0x8000) == 0) {
             append_packet(query_chain_[packet.id], std::make_shared<DNS_Packet>(packet));
-            cout<<"wait what\n";
 
             // fetch from cache, don't send to root server
             // TODO: Remove reply_callback_ here since packet.id is not found within it
-            cout<<packet<<endl;
+            std::cout << "Received this query from a client:\n" << packet << endl;
             auto entry = *packet.question;
-            cout<<"so here\n";
+            
             if (cache_.find(entry) != cache_.end()) {
                 std::cout << "Found entry in the cache!\n";
                 auto payload = std::make_shared<Buffer>(cache_[entry]);
                 reply_callback_[packet.id]( payload );
                 return;
             }
-            cout<<"whatup";
+            
             // RD=0, abort if not found in cache
             if ((packet.flags & 0x0100) == 0) {
                 return;
             }
 
-            auto temp = std::make_shared<DNS_Packet>(packet);
-            temp->id = tid();
-            temp->clear(0x7);
+            auto new_packet = std::make_shared<DNS_Packet>(packet);
+            new_packet->id = tid();
+            new_packet->clear(0x7);
 
-            append_packet(query_chain_[packet.id], temp);
-            cout<<"huhhh";
-            // std::cout << "Sending this packet to root server: \n";
-            // std::cout << temp << std::endl;
+            // QNAME Minimization
+            auto& question = new_packet->question;
+            int index = 0;
+            if (new_packet->status < (int)question->labels_.size())
+                index = (-1 * new_packet->status) - 1;
+            
+            auto miniq = packet.question->label_view(index);
+            question->qname_.resize(miniq.size());
+            question->qname_.assign(miniq.begin(), miniq.end());
+
+            append_packet(query_chain_[packet.id], new_packet);
+            std::cout << "Sending this packet to root server: \n";
+            std::cout << *new_packet << std::endl;
             std::cout << "Sending upstream query\n";
-            upstream_query(std::make_shared<Buffer>(temp->get_buffer()), root_ns_endpoint);
+            upstream_query(std::make_shared<Buffer>(new_packet->get_buffer()), root_ns_endpoint);
         } else {
             on_upstream_reply(std::move(packet));
         }
@@ -297,8 +305,8 @@ private:
 
         if (incoming_packet.has_referral()) {
             std::cout << "on_upstream_reply: has referral is true\n";
-            auto auths = incoming_packet.authority | std::views::filter([&](auto const& x)
-            {  return std::ranges::equal(x.name_, root_question.qname_) || std::ranges::equal(x.name_, root_question.get_tld()); }) | std::ranges::to<std::vector>();
+            int index = (-1 * query_chain_[incoming_packet.id]->status) - 1;
+            auto auths = incoming_packet.authority | std::views::filter([&](auto const& x) { return std::ranges::equal(x.name_, root->question->label_view(index)); }) | std::ranges::to<std::vector>();
 
             assert(auths.size() > 0);
 
@@ -321,13 +329,24 @@ private:
                 auto new_packet = std::make_shared<DNS_Packet>(std::move(incoming_packet));
                 new_packet->id = tid();
                 new_packet->flags = 0;
+                new_packet->status = query_chain_[incoming_packet.id]->status + 1;
                 new_packet->clear();
                 new_packet->add_question(query);
+
+                // QNAME Minimization
+                auto& question = new_packet->question;
+                int index = 0;
+                if (new_packet->status < (int)question->labels_.size())
+                    index = (-1 * new_packet->status) - 1;
+                
+                auto miniq = root->question->label_view(index);
+                question->qname_.resize(miniq.size());
+                question->qname_.assign(miniq.begin(), miniq.end());
 
                 append_packet(query_chain_[incoming_packet.id], new_packet);
 
                 std::cout << "Sending this packet to " << Parser::get_readable_ip_address(referral_record->rdata_) << "\n";
-                ///std::cout << new_packet << std::endl;
+                std::cout << *new_packet << std::endl;
 
                 auto data = referral_record->rdata_;
                 auto payload = std::make_shared<Buffer>(new_packet->get_buffer());
@@ -417,11 +436,16 @@ private:
     std::unordered_map<std::uint16_t, std::shared_ptr<DNS_Packet>> query_chain_;
 
     struct tcp_connection : std::enable_shared_from_this<tcp_connection> {
-        tcp_connection(asio::io_context& context) : socket_(context)
+    private:
+        struct key{};
+    public:
+        using pointer = std::shared_ptr<tcp_connection>;
+
+        tcp_connection(key, asio::io_context& context) : socket_(context)
         {}
 
-        static std::shared_ptr<tcp_connection> create(asio::io_context& context) {
-            return std::make_shared<tcp_connection>(context);
+        static pointer create(asio::io_context& context) {
+            return std::make_shared<tcp_connection>(key{}, context);
         }
 
         template<class F>

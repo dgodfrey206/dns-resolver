@@ -59,11 +59,11 @@ struct Parser {
         packet.arcount = consume_uint16_t();
 
         if (packet.qdcount > 1) {
-            std::cout<<"ohhh nooo!\n"; 
             return std::nullopt;
         }
 
         cur = Parser::read_name(HEADER_BLOCK_SIZE, buffer, packet.question->qname_);
+        Parser::extract_labels(packet.question->qname_, packet.question->labels_);
         packet.question->qtype_ = consume_uint16_t();
         packet.question->qclass_ = consume_uint16_t();
 
@@ -74,6 +74,12 @@ struct Parser {
         for (int i = 0; i < packet.arcount; i++)
             packet.additional.push_back(Resource_Record::make_resource_record(buffer, cur));
         return packet;
+    }
+
+    static void extract_labels(std::span<std::uint8_t> qname, std::vector<std::size_t>& labels) {
+        for (int i = 0; qname[i] != 0; i += qname[i] + 1) {
+            labels.push_back(i);
+        }
     }
 };
 

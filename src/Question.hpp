@@ -9,19 +9,11 @@
 struct Question {
     std::vector<std::uint8_t> qname_;
     uint16_t qtype_, qclass_;
-    std::span<std::uint8_t> tld_;
+    std::vector<std::size_t> labels_;
 
-    auto get_tld() & {
-        if (!tld_.empty())
-            return tld_;
-        std::span<std::uint8_t> tmp = qname_;
-        int val = 0;
-        while (tmp.front() != 0) {
-            val = tmp.front();
-            tld_ = tmp.subspan(0, val + 2); // val + 2 is the count. Counting from the index 0 a substring of length val+2 is desired
-            tmp = tmp.subspan(val + 1);
-        }
-        return tld_;
+    auto label_view(int i) {
+        if (i < 0) i += labels_.size();
+        return std::span<std::uint8_t>(qname_).subspan(labels_[i]);
     }
 
     void print(std::span<std::uint8_t> buffer, std::ostream& os) const {
