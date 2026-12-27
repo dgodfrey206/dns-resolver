@@ -16,7 +16,6 @@
 #include "Question.hpp"
 #include "DNS_Packet.hpp"
 #include "LRUCache.hpp"
-#include "Timer.hpp"
 
 using namespace std::chrono_literals;
 using asio::ip::tcp;
@@ -395,26 +394,29 @@ private:
                 }
             }
 
+
+            std::unordered_map<std::size_t, std::pair<std::vector<Resource_Record>, std::uint32_t>> grouped;
             for (auto const& answer : outgoing_packet.answers) {
                 std::size_t key = RRSet(answer);
-                if (cache_.get(key)) cache_.get(key)->get().clear();
+                auto& [records, min_ttl] = grouped.try_emplace(key, std::vector<Resource_Record>{}, answer.ttl_).first->second;
+                records.push_back(answer);
+                min_ttl = std::min(min_ttl, answer.ttl_);
             }
 
-            for (auto const& answer : outgoing_packet.answers) {
-                std::size_t key = RRSet(answer);
-                if (!cache_.get(key))
-                    cache_.put(key, std::vector<Resource_Record>{});
-                cache_.get(key)->get().push_back(answer);
+            for (auto& [key, entry] : grouped) {
+                auto& [records, ttl] = entry;
+                {
+                    std::lock_guard<std::mutex> lock(mut_);
+                    cache_.put(key, std::move(records));
+                }
 
-                waiters_[key] = std::jthread{[this, key=key, ttl=answer.ttl_](std::stop_token st) {
+                waiters_[key] = std::jthread{[this, key, ttl](std::stop_token st) {
                     std::unique_lock<std::mutex> lock(mut_);
                     if (!cond_.wait_for(lock, st, std::chrono::seconds(ttl), [=] { return false; })) {
-                        for (auto cur = cache_.head; cur != nullptr; cur = cur->next) {
-                            if (cur->key == key) {
-                                cache_.remove(cur);
-                                cache_.nodeMap.erase(cur);
-                                delete cur;
-                            }
+                        if (auto it = cache_.nodeMap.find(key); it != cache_.nodeMap.end()) {
+                            cache_.remove(it->second);
+                            delete it->second;
+                            cache_.nodeMap.erase(it);
                         }
                     }
                 }};
@@ -457,9 +459,9 @@ private:
     std::unordered_map<std::uint16_t, std::function<void(std::shared_ptr<Buffer>)>> reply_callback_;
     std::unordered_map<std::uint16_t, std::shared_ptr<DNS_Packet>> query_chain_;
 
-    std::unordered_map<std::size_t, std::jthread> waiters_;
     std::mutex mut_;
     std::condition_variable_any cond_;
+    std::unordered_map<std::size_t, std::jthread> waiters_;
 
     struct tcp_connection : std::enable_shared_from_this<tcp_connection> {
     private:
