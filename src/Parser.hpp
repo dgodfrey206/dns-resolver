@@ -23,7 +23,7 @@ struct Parser {
         return unpack_labeled_string(buf, buf, cur, std::back_inserter(name));
     }
 
-    static std::string get_readable_ip_address(std::span<std::uint8_t> ip) {
+    static std::string get_readable_ip_address(std::span<std::uint8_t const> ip) {
         const char* sep = "";
         std::string res;
         if (ip.size() == 4) {
@@ -76,7 +76,7 @@ struct Parser {
         return packet;
     }
 
-    static void extract_labels(std::span<std::uint8_t> qname, std::vector<std::size_t>& labels) {
+    static void extract_labels(std::span<std::uint8_t const> qname, std::vector<std::size_t>& labels) {
         for (int i = 0; qname[i] != 0; i += qname[i] + 1) {
             labels.push_back(i);
         }
