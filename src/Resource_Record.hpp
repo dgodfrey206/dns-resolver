@@ -14,6 +14,8 @@ struct Resource_Record {
 
     static Resource_Record make_resource_record(std::span<std::uint8_t> buffer, int& cur);
     void print(std::span<std::uint8_t> buffer, std::ostream& os) const;
+
+    operator Question() const;
 };
 
 #endif

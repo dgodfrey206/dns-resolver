@@ -26,6 +26,13 @@ Resource_Record Resource_Record::make_resource_record(std::span<std::uint8_t> bu
         cur = Parser::read_name(cur, buffer, res.rdata_);
         break;
     }
+    // MX
+    case 0xF: {
+        res.rdata_.push_back(buffer[cur++]);
+        res.rdata_.push_back(buffer[cur++]);
+        cur = Parser::read_name(cur, buffer, res.rdata_);
+        break;
+    }
     default: // A, AAAA, etc.
         for (int i = 0; i < res.rdlength_; i++) {
             res.rdata_.push_back(buffer[cur++]);
@@ -71,4 +78,10 @@ void Resource_Record::print(std::span<std::uint8_t> buffer, std::ostream& os) co
             break;
         }
     }
+}
+
+Resource_Record::operator Question() const {
+    Question question{ name_, type_, class_, {} };
+    Parser::extract_labels(name_, question.labels_);
+    return question;
 }
