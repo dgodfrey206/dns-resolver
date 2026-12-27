@@ -3,6 +3,7 @@
 
 #include <asio.hpp>
 #include <string>
+#include <span>
 
 #define LOG(x) std::cout << __PRETTY_FUNCTION__ << ": " << x << std::endl
 

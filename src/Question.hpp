@@ -4,6 +4,7 @@
 #include <string>
 #include <tuple>
 #include <string>
+#include <span>
 #include "Utility.hpp"
 
 struct Question {
