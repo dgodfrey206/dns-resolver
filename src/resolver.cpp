@@ -305,7 +305,10 @@ private:
 
         if (incoming_packet.has_referral()) {
             std::cout << "on_upstream_reply: has referral is true\n";
-            int index = (-1 * query_chain_[incoming_packet.id]->status) - 1;
+            auto prev = query_chain_[incoming_packet.id];
+            int index = 0;
+            if (prev->status < (int)root->question->labels_.size())
+                index = (-1 * prev->status) - 1;
             auto auths = incoming_packet.authority | std::views::filter([&](auto const& x) { return std::ranges::equal(x.name_, root->question->label_view(index)); }) | std::ranges::to<std::vector>();
 
             assert(auths.size() > 0);
