@@ -1,6 +1,9 @@
 CXX = clang++
 CXXFLAGS = -Wall -Wextra -std=c++26 -Isrc -Irc -MMD -MP
-RELEASE_FLAGS = -O3 -DNDEBUG -static -s -fuse-ld=lld -stdlib=libc++
+LDFLAGS = -pthread
+
+RELEASE_CXXFLAGS = -O3 -DNDEBUG -stdlib=libc++
+RELEASE_LDFLAGS = -static -s -fuse-ld=lld -stdlib=libc++ --rtlib=compiler-rt --unwindlib=libunwind
 
 # Main executable files
 SRCS = src/resolver.cpp src/Resource_Record.cpp
@@ -17,15 +20,16 @@ DEPS = $(OBJS:.o=.d) $(TEST_OBJS:.o=.d)
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	$(CXX) $(CXXFLAGS) -o $(TARGET) $(OBJS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $(TARGET) $(OBJS)
 
-release: CXXFLAGS += $(RELEASE_FLAGS)
+release: CXXFLAGS += $(RELEASE_CXXFLAGS)
+release: LDFLAGS += $(RELEASE_LDFLAGS)
 release: clean $(TARGET)
 
 test: $(TEST_TARGET)
 
 $(TEST_TARGET): $(TEST_OBJS)
-	$(CXX) $(CXXFLAGS) -o $(TEST_TARGET) $(TEST_OBJS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $(TEST_TARGET) $(TEST_OBJS)
 
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
