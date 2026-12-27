@@ -412,6 +412,8 @@ private:
                         for (auto cur = cache_.head; cur != nullptr; cur = cur->next) {
                             if (cur->key == key) {
                                 cache_.remove(cur);
+                                cache_.nodeMap.erase(cur);
+                                delete cur;
                             }
                         }
                     }
