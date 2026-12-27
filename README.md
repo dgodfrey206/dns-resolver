@@ -6,10 +6,10 @@ Recurisve DNS resolver with TTL-aware caching, TCP fallback and QNAME Minimizati
 ### Run with Docker
 ```bash
 # Run on port 5353 (for testing without root/port conflicts)
-docker run -d --name dns-resolver -p 5353:53/udp -p 5353:53/tcp davidg206/dns-resolver:latest
+docker run -d --name dns-resolver -p 5053:53/udp -p 5053:53/tcp davidg206/dns-resolver:latest
 
 # Test it
-dig @127.0.0.1 -p 5353 example.com
+dig @127.0.0.1 -p 5053 example.com
 ```
 
 ### Run Standalone Linux Binary
