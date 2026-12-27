@@ -6,11 +6,19 @@
 #include <ranges>
 #include <map>
 #include <random>
+#include <chrono>
+#include <mutex>
+#include <condition_variable>
+#include <thread>
+#include <stop_token>
 #include "Parser.hpp"
 #include "Resource_Record.hpp"
 #include "Question.hpp"
 #include "DNS_Packet.hpp"
 #include "LRUCache.hpp"
+#include "Timer.hpp"
+
+using namespace std::chrono_literals;
 using asio::ip::tcp;
 using asio::ip::udp;
 
@@ -113,7 +121,6 @@ public:
             }
             if (!self->query_chain_.contains(packet->id)) {
                 self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<Buffer> buf) {
-                    self->cache_.put(*packet->question, *buf);
                     self->send_client_message(tcp_link->socket_, buf);
                 };
             }
@@ -175,7 +182,7 @@ private:
                         tcp_link->socket_.async_connect(tcp_endpoint, [=, self=self->shared_from_this()](const asio::error_code& ec) {
                             if (!ec) {
                                 auto previous_packet = self->query_chain_[packet->id];
-                                auto prev_packet_heap = std::make_shared<Buffer>(previous_packet->get_buffer());
+                                auto prev_packet_heap = previous_packet->get_buffer(std::make_shared<Buffer>());
                                 cout << "Previous packet:\n" << *previous_packet << endl;
 
                                 // Get the full packet
@@ -197,7 +204,6 @@ private:
                     } else {
                         if (!self->query_chain_.contains(packet->id)) {
                             self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<Buffer> buf) {
-                                self->cache_.put(*packet->question, *buf);
                                 self->send_client_message(self->socket_, buf, remote_endpoint);
                             };
                         }
@@ -235,10 +241,13 @@ private:
             std::cout << "Received this query from a client:\n" << packet << endl;
 
             // fetch from cache, don't send to root server
-            auto entry = *packet.question;
-            if (cache_.get(entry)) {
+            if (auto records = cache_.get(RRSet(*packet.question)); records) {
                 std::cout << "Found entry in the cache!\n";
-                cached_result.emplace(std::make_shared<Buffer>(*cache_.get(entry)));
+                auto result = std::make_shared<DNS_Packet>(packet);
+                result->clear(0x7);
+                result->ancount = records->get().size();
+                result->answers = records->get();
+                cached_result.emplace(result->get_buffer(std::make_shared<Buffer>()));
                 return;
             }
             
@@ -256,7 +265,7 @@ private:
             std::cout << "Sending this packet to root server: \n";
             std::cout << *new_packet << std::endl;
             std::cout << "Sending upstream query\n";
-            upstream_query(std::make_shared<Buffer>(new_packet->get_buffer()), root_ns_endpoint);
+            upstream_query(new_packet->get_buffer(std::make_shared<Buffer>()), root_ns_endpoint);
         } else {
             on_upstream_reply(std::move(packet));
         }
@@ -326,7 +335,7 @@ private:
                 std::cout << *new_packet << std::endl;
 
                 auto data = referral_record->rdata_;
-                auto payload = std::make_shared<Buffer>(new_packet->get_buffer());
+                auto payload = new_packet->get_buffer(std::make_shared<Buffer>());
                 if (data.size() == 4) {
                     std::array<std::uint8_t, 4> address;
                     std::copy(data.begin(), data.end(), address.begin());
@@ -386,7 +395,30 @@ private:
                 }
             }
 
-            reply_callback_[root->id]( std::make_shared<Buffer>(outgoing_packet.get_buffer()) );
+            for (auto const& answer : outgoing_packet.answers) {
+                std::size_t key = RRSet(answer);
+                if (cache_.get(key)) cache_.get(key)->get().clear();
+            }
+
+            for (auto const& answer : outgoing_packet.answers) {
+                std::size_t key = RRSet(answer);
+                if (!cache_.get(key))
+                    cache_.put(key, std::vector<Resource_Record>{});
+                cache_.get(key)->get().push_back(answer);
+
+                waiters_[key] = std::jthread{[this, key=key, ttl=answer.ttl_](std::stop_token st) {
+                    std::unique_lock<std::mutex> lock(mut_);
+                    if (!cond_.wait_for(lock, st, std::chrono::seconds(ttl), [=] { return false; })) {
+                        for (auto cur = cache_.head; cur != nullptr; cur = cur->next) {
+                            if (cur->key == key) {
+                                cache_.remove(cur);
+                            }
+                        }
+                    }
+                }};
+            }
+
+            reply_callback_[root->id]( outgoing_packet.get_buffer(std::make_shared<Buffer>()) );
         }
     }
 
@@ -409,12 +441,23 @@ private:
         return std::hash<Question>{}(q);
     }
 
+    void update_ttl() {
+        using Node = decltype(cache_)::Node;
+        for (Node* cur = cache_.head; cur != nullptr; cur = cur->next) {
+            
+        }
+    }
+
     asio::io_context& context_;
 	asio::ip::udp::socket socket_;
     asio::ip::tcp::acceptor acceptor_;
-    LRUCache<Question, Buffer> cache_;
+    LRUCache<std::size_t, std::vector<Resource_Record>> cache_;
     std::unordered_map<std::uint16_t, std::function<void(std::shared_ptr<Buffer>)>> reply_callback_;
     std::unordered_map<std::uint16_t, std::shared_ptr<DNS_Packet>> query_chain_;
+
+    std::unordered_map<std::size_t, std::jthread> waiters_;
+    std::mutex mut_;
+    std::condition_variable_any cond_;
 
     struct tcp_connection : std::enable_shared_from_this<tcp_connection> {
     private:

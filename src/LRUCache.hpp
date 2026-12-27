@@ -1,4 +1,8 @@
+#ifndef LRUCACHE_HPP
+#define LRUCACHE_HPP
+
 #include <unordered_map>
+#include <functional>
 
 template<class Key, class T, class Hash=std::hash<Key>>
 class LRUCache {
@@ -12,7 +16,7 @@ class LRUCache {
 public:
     LRUCache(unsigned capacity) : capacity(capacity) {}
     
-    std::optional<T> get(Key key) {
+    std::optional<std::reference_wrapper<T>> get(Key key) {
         if (!nodeMap.contains(key))
             return std::nullopt;
         Node* node = nodeMap[key];
@@ -20,7 +24,7 @@ public:
             return tail->val;
         remove(node);
         append(node);
-        return node->val;
+        return std::ref(node->val);
     }
     
     void put(Key key, T value) {
@@ -55,8 +59,12 @@ public:
         else tail = node->prev;
         node->prev = node->next = nullptr;
     }
+
+    friend class dns_resolver;
 private:
     std::unordered_map<Key, Node*, Hash> nodeMap;
     Node *head = 0, *tail = 0;
     unsigned capacity = 0, size = 0;
 };
+
+#endif

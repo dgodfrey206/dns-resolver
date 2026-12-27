@@ -9,13 +9,15 @@
 #include "Question.hpp"
 #include "Resource_Record.hpp"
 
+using Buffer = std::vector<std::uint8_t>;
+
 struct DNS_Packet {
     DNS_Packet() {
         question.emplace();
     }
 
-    auto get_buffer() const {
-        std::vector<std::uint8_t> buffer;
+    auto get_buffer(std::shared_ptr<Buffer> bufferParam) const {
+        std::vector<std::uint8_t>& buffer = *bufferParam;
 
         auto push_bytes = [&](auto... xs) {
             ([&](auto x) {
@@ -37,7 +39,7 @@ struct DNS_Packet {
                 std::copy(record.rdata_.begin(), record.rdata_.end(), back_inserter(buffer));
             }
         }
-        return buffer;
+        return bufferParam;
     }
 
     bool has_referral() const {
@@ -108,7 +110,7 @@ struct DNS_Packet {
            << "\nANCOUNT: " << std::dec << packet.ancount
            << "\nNSCOUNT: " << std::dec << packet.nscount
            << "\nARCOUNT: " << std::dec << packet.arcount << '\n';
-        auto buffer = packet.get_buffer();
+        auto buffer = *packet.get_buffer(std::make_shared<Buffer>());
         if (packet.qdcount) {
             os << "Start Question:\n";
             packet.question->print(buffer, os);
