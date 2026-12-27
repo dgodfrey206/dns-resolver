@@ -13,3 +13,4 @@ EXPOSE 53/udp
 EXPOSE 53/tcp
 
 ENTRYPOINT ["/resolver"]
+CMD ["53"]
