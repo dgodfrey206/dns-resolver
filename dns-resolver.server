@@ -3,7 +3,7 @@ Description=Custom C++ DNS Resolver
 After=network.target
 
 [Service]
-ExecStart=/usr/local/bin/my-dns-resolver
+ExecStart=/usr/local/bin/my-dns-resolver 53
 Restart=on-failure
 User=nobody
 Group=nogroup
