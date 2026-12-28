@@ -19,7 +19,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          apk add --no-cache clang lld make libc++-dev libc++-static compiler-rt llvm-libunwind-dev llvm-libunwind-static musl-dev linux-headers asio-dev
+          apk add --no-cache clang lld make libc++-dev libc++-static libc++abi-static compiler-rt llvm-libunwind-dev llvm-libunwind-static musl-dev linux-headers asio-dev
 
       - name: Build static release binary
         run: make release CXX=clang++

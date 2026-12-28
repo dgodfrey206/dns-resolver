@@ -3,7 +3,7 @@ CXXFLAGS = -Wall -Wextra -std=c++26 -Isrc -Irc -MMD -MP
 LDFLAGS = -pthread
 
 RELEASE_CXXFLAGS = -O3 -DNDEBUG -stdlib=libc++
-RELEASE_LDFLAGS = -static -s -fuse-ld=lld -stdlib=libc++ --rtlib=compiler-rt --unwindlib=libunwind
+RELEASE_LDFLAGS = -static -s -fuse-ld=lld -stdlib=libc++ --rtlib=compiler-rt --unwindlib=libunwind -lc++abi
 
 # Main executable files
 SRCS = src/resolver.cpp src/Resource_Record.cpp
