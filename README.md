@@ -1,5 +1,5 @@
 # DNS Resolver
-Recurisve DNS resolver with TTL-aware caching, TCP fallback and QNAME Minimization.
+Recursive DNS resolver with TTL-aware caching, TCP fallback and QNAME Minimization.
 
 ## Quickstart
 
