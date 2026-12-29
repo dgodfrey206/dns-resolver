@@ -10,12 +10,10 @@ SRCS = src/resolver.cpp src/Resource_Record.cpp
 OBJS = $(SRCS:.cpp=.o)
 TARGET = resolver
 
-# Test executable files
-TEST_SRCS = test/test-client.cpp
-TEST_OBJS = $(TEST_SRCS:.cpp=.o)
-TEST_TARGET = test/test-client
+DEPS = $(OBJS:.o=.d)
 
-DEPS = $(OBJS:.o=.d) $(TEST_OBJS:.o=.d)
+# Default test port (can be overridden via CLI)
+PORT ?= 53
 
 all: $(TARGET)
 
@@ -26,10 +24,8 @@ release: CXXFLAGS += $(RELEASE_CXXFLAGS)
 release: LDFLAGS += $(RELEASE_LDFLAGS)
 release: clean $(TARGET)
 
-test: $(TEST_TARGET)
-
-$(TEST_TARGET): $(TEST_OBJS)
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $(TEST_TARGET) $(TEST_OBJS)
+test:
+	dig @127.0.0.1 -p $(PORT) example.com
 
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -37,6 +33,6 @@ $(TEST_TARGET): $(TEST_OBJS)
 -include $(DEPS)
 
 clean:
-	rm -f $(OBJS) $(TEST_OBJS) $(DEPS) $(TARGET) $(TEST_TARGET)
+	rm -f $(OBJS) $(DEPS) $(TARGET)
 
 .PHONY: all release test clean
