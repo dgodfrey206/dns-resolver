@@ -122,7 +122,7 @@ public:
             if (!self->query_chain_.contains(packet->id)) {
                 self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<DNS_Packet> client_response) {
                     client_response->id = packet->id;
-                    self->send_client_message(tcp_link->socket_, client_response->get_buffer(std::make_shared<Buffer>()));
+                    self->send_client_message(tcp_link->socket_, client_response->get_buffer());
                 };
             }
             std::optional<std::shared_ptr<Buffer>> result;
@@ -138,18 +138,14 @@ private:
     using BufferView = std::span<std::uint8_t>;
 
     void send_client_message(udp::socket& socket, std::shared_ptr<Buffer> payload, std::shared_ptr<udp::endpoint> endpoint) {
-        std::cout << "Sending UDP payload!!!!\n";
         socket.async_send_to(asio::buffer(*payload), *endpoint, [=, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes <= 0) {
                 std::cout << ec.message() << std::endl;
-            } else {
-                std::cout << "Sucessfully sent!\n";
             }
         });
     }
 
     void send_client_message(tcp::socket& socket, std::shared_ptr<Buffer> payload) {
-        std::cout << "Sending TCP payload!!!!\n";
         asio::async_write(socket, asio::buffer(*payload), [=, self=shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
             if (ec || bytes <= 0) {
                 std::cout << ec.message() << std::endl;
@@ -183,8 +179,7 @@ private:
                         tcp_link->socket_.async_connect(tcp_endpoint, [=, self=self->shared_from_this()](const asio::error_code& ec) {
                             if (!ec) {
                                 auto previous_packet = self->query_chain_[packet->id];
-                                auto prev_packet_heap = previous_packet->get_buffer(std::make_shared<Buffer>());
-                                cout << "Previous packet:\n" << *previous_packet << endl;
+                                auto prev_packet_heap = previous_packet->get_buffer();
 
                                 // Get the full packet
                                 tcp_link->async_write(*prev_packet_heap, [=, self=self->shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
@@ -206,7 +201,7 @@ private:
                         if (!self->query_chain_.contains(packet->id)) {
                             self->reply_callback_[packet->id] = [=, self=self->shared_from_this()](std::shared_ptr<DNS_Packet> client_response) {
                                 client_response->id = packet->id;
-                                self->send_client_message(self->socket_, client_response->get_buffer(std::make_shared<Buffer>()), remote_endpoint);
+                                self->send_client_message(self->socket_, client_response->get_buffer(), remote_endpoint);
                             };
                         }
                         std::optional<std::shared_ptr<Buffer>> result;
@@ -240,7 +235,7 @@ private:
         if ((packet.flags & 0x8000) == 0) {
             append_packet(query_chain_[packet.id], std::make_shared<DNS_Packet>(packet));
 
-            std::cout << "Received this query from a client:\n" << packet << endl;
+            std::cout << "Received query from a client:\n" << packet << endl;
 
             // fetch from cache, don't send to root server
             if (auto records = cache_.get(RRSet(*packet.question)); records) {
@@ -249,7 +244,7 @@ private:
                 result->clear(0x7);
                 result->ancount = records->get().size();
                 result->answers = records->get();
-                cached_result.emplace(result->get_buffer(std::make_shared<Buffer>()));
+                cached_result.emplace(result->get_buffer());
                 return;
             }
             
@@ -267,7 +262,7 @@ private:
             std::cout << "Sending this packet to root server: \n";
             std::cout << *new_packet << std::endl;
             std::cout << "Sending upstream query\n";
-            upstream_query(new_packet->get_buffer(std::make_shared<Buffer>()), root_ns_endpoint);
+            upstream_query(new_packet->get_buffer(), root_ns_endpoint);
         } else {
             on_upstream_reply(std::move(packet));
         }
@@ -287,7 +282,6 @@ private:
     }
 
     void on_upstream_reply(DNS_Packet&& incoming_packet) {
-        cout << "on_upstream_reply first line\n";
 
         if (query_chain_.find(incoming_packet.id) == query_chain_.end()) {
             std::cout << "Packet ID not recognized. Ignoring...\n";
@@ -320,37 +314,36 @@ private:
                 }
             }
 
-            if (referral_record) {
-                std::cout << "Referral record found\n";
-                auto query = *incoming_packet.question;
-                auto new_packet = std::make_shared<DNS_Packet>(std::move(incoming_packet));
-                new_packet->id = tid();
-                new_packet->flags = 0;
-                new_packet->status = query_chain_[incoming_packet.id]->status + 1;
-                new_packet->clear();
-                new_packet->add_question(query);
-                new_packet->question->minimize_qname(root->question.value(), new_packet->status);
+            if (!referral_record) {
+                return;
+            }
 
-                append_packet(query_chain_[incoming_packet.id], new_packet);
+            auto query = *incoming_packet.question;
+            auto new_packet = std::make_shared<DNS_Packet>(std::move(incoming_packet));
+            new_packet->id = tid();
+            new_packet->flags = 0;
+            new_packet->status = query_chain_[incoming_packet.id]->status + 1;
+            new_packet->clear();
+            new_packet->add_question(query);
+            new_packet->question->minimize_qname(root->question.value(), new_packet->status);
 
-                std::cout << "Sending this packet to " << Parser::get_readable_ip_address(referral_record->rdata_) << "\n";
-                std::cout << *new_packet << std::endl;
+            append_packet(query_chain_[incoming_packet.id], new_packet);
 
-                auto data = referral_record->rdata_;
-                auto payload = new_packet->get_buffer(std::make_shared<Buffer>());
-                if (data.size() == 4) {
-                    std::array<std::uint8_t, 4> address;
-                    std::copy(data.begin(), data.end(), address.begin());
-                    upstream_query(payload, make_endpoint(asio::ip::address_v4(address)));
-                } else {
-                    std::array<std::uint8_t, 16> address;
-                    std::copy(data.begin(), data.end(), address.begin());
-                    upstream_query(payload, make_endpoint(asio::ip::address_v6(address)));
-                }
+            std::cout << "Sending packet to upstream at " << Parser::get_readable_ip_address(referral_record->rdata_) << "\n";
+            std::cout << *new_packet << std::endl;
+
+            auto data = referral_record->rdata_;
+            auto payload = new_packet->get_buffer();
+            if (data.size() == 4) {
+                std::array<std::uint8_t, 4> address;
+                std::copy(data.begin(), data.end(), address.begin());
+                upstream_query(payload, make_endpoint(asio::ip::address_v4(address)));
+            } else {
+                std::array<std::uint8_t, 16> address;
+                std::copy(data.begin(), data.end(), address.begin());
+                upstream_query(payload, make_endpoint(asio::ip::address_v6(address)));
             }
         } else {
-            LOG("no referral. it could be the answer, or it could be an error");
-
             auto outgoing_packet = incoming_packet;
             outgoing_packet.flags |= (1 << 15);
             outgoing_packet.flags |= (incoming_packet.flags & 0x7800);
@@ -391,11 +384,8 @@ private:
                     }
                     if (!records.empty()) {
                         for (auto const& record : records) {
-                            std::cout << "The IP address is: " << Parser::get_readable_ip_address(record.rdata_) << std::endl;
                             outgoing_packet.add_record(record, DNS_Packet::RecordType::ANSWER);
                         }
-                        //std::cout << outgoing_packet << std::endl;
-                        
                     } else {
                         std::cerr << "There's a problem\n";
                     }
@@ -445,22 +435,14 @@ private:
     }
 
     void append_packet(std::shared_ptr<DNS_Packet>& prevtail, std::shared_ptr<DNS_Packet> packet) {
+        packet->prev_ = prevtail;
         if (!prevtail)
             prevtail = packet;
-        else
-            packet->prev_ = prevtail;
         query_chain_[packet->id] = packet;
     }
 
     std::size_t RRSet(Question const& q) {
         return std::hash<Question>{}(q);
-    }
-
-    void update_ttl() {
-        using Node = decltype(cache_)::Node;
-        for (Node* cur = cache_.head; cur != nullptr; cur = cur->next) {
-            
-        }
     }
 
     asio::io_context& context_;

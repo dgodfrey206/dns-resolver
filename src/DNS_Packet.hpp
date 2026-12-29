@@ -16,7 +16,7 @@ struct DNS_Packet {
         question.emplace();
     }
 
-    auto get_buffer(std::shared_ptr<Buffer> bufferParam) const {
+    auto get_buffer(std::shared_ptr<Buffer> bufferParam = std::make_shared<Buffer>()) const {
         std::vector<std::uint8_t>& buffer = *bufferParam;
 
         auto push_bytes = [&](auto... xs) {
@@ -110,7 +110,7 @@ struct DNS_Packet {
            << "\nANCOUNT: " << std::dec << packet.ancount
            << "\nNSCOUNT: " << std::dec << packet.nscount
            << "\nARCOUNT: " << std::dec << packet.arcount << '\n';
-        auto buffer = *packet.get_buffer(std::make_shared<Buffer>());
+        auto buffer = *packet.get_buffer();
         if (packet.qdcount) {
             os << "Start Question:\n";
             packet.question->print(buffer, os);
