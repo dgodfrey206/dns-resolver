@@ -23,9 +23,9 @@ chmod +x resolver-linux-amd64
 
 - https://learn.microsoft.com/en-us/windows-server/networking/dns/message-formats
 
-- https://www.rfc-editor.org/info/rfc1035/#section-7.2
+- https://www.rfc-editor.org/info/rfc1035/
 
-- https://www.rfc-editor.org/info/rfc1034/#section-3.6.2
+- https://www.rfc-editor.org/info/rfc1034/
 
 - https://courses.cs.duke.edu/fall16/compsci356/DNS/DNS-primer.pdf
 
