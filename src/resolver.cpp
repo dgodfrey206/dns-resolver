@@ -96,8 +96,6 @@ Answer/Authority/Additional Format
 
 */
 
-using namespace std;
-
 class dns_resolver : public std::enable_shared_from_this<dns_resolver> {
 public:
     dns_resolver(asio::io_context& context, int port)
@@ -235,7 +233,7 @@ private:
         if ((packet.flags & 0x8000) == 0) {
             append_packet(query_chain_[packet.id], std::make_shared<DNS_Packet>(packet));
 
-            std::cout << "Received query from a client:\n" << packet << endl;
+            std::cout << "Received query from a client:\n" << packet << std::endl;
 
             // fetch from cache, don't send to root server
             if (auto records = cache_.get(RRSet(*packet.question)); records) {
@@ -477,8 +475,6 @@ private:
             asio::async_write(socket_, outgoing, [=, self=shared_from_this(), callback=std::forward<F>(callback)](const asio::error_code& ec, std::size_t bytes) {
                 if (!ec && bytes) {
                     (callback)(ec, bytes);
-                } else {
-                    std::cerr << "tcp_conn: " << ec.message() << endl;
                 }
             });
         }
@@ -492,8 +488,6 @@ private:
                     asio::async_read(self->socket_, asio::buffer(self->buffer_), [=, self=self->shared_from_this()](const asio::error_code& ec, std::size_t bytes) {
                         (callback)(ec, bytes);
                     });
-                } else {
-                    std::cerr << "tcp_conn read: " << ec.message() << endl;
                 }
             });                                      
         }
