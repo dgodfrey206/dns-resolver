@@ -19,7 +19,7 @@ chmod +x resolver-linux-amd64
 ./resolver-linux-amd64 5053
 ```
 
-### References:
+## References:
 
 - https://learn.microsoft.com/en-us/windows-server/networking/dns/message-formats
 
